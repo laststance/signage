@@ -57,18 +57,19 @@ impl<T> UpdateState<T> {
         self.busy = false;
     }
 
-    /// Whether `latest` is already downloaded.
+    /// Whether the archive with the signature `latest` is already downloaded.
     ///
-    /// Drops any other version. Its release is gone or replaced, so quitting
-    /// must not install it, even when the download of `latest` fails.
+    /// Drops any other archive. Its release is gone or replaced, so quitting must
+    /// not install it, even when the download of `latest` fails. The signature
+    /// also tells apart two archives of the same version.
     fn keep_only(&mut self, latest: Option<&str>) -> bool {
         self.ready
             .take_if(|(ready, _)| Some(ready.as_str()) != latest);
         self.ready.is_some()
     }
 
-    fn set_ready(&mut self, version: String, download: T) {
-        self.ready = Some((version, download));
+    fn set_ready(&mut self, signature: String, download: T) {
+        self.ready = Some((signature, download));
     }
 
     /// Hands out the download once, so it never installs twice.
@@ -171,7 +172,13 @@ pub async fn check(app: &AppHandle) {
 
 async fn check_and_download(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
     let updater = app.updater_builder().timeout(CHECK_TIMEOUT).build()?;
-    let Some(mut update) = updater.check().await? else {
+    let found = updater.check().await.inspect_err(|error| {
+        // The release and its manifest are gone. A network error says nothing.
+        if matches!(error, tauri_plugin_updater::Error::ReleaseNotFound) {
+            state(app, |state| state.keep_only(None));
+        }
+    })?;
+    let Some(mut update) = found else {
         log::info!("No update available");
         state(app, |state| state.keep_only(None));
         send(app, "update-not-available", ());
@@ -183,12 +190,12 @@ async fn check_and_download(app: &AppHandle) -> tauri_plugin_updater::Result<()>
     send(app, "update-available", info.clone());
 
     // The same version may be waiting since the last check.
-    if !state(app, |state| state.keep_only(Some(&info.version))) {
+    if !state(app, |state| state.keep_only(Some(&update.signature))) {
         update.timeout = Some(DOWNLOAD_TIMEOUT);
         let archive = download(app, &update).await?;
         log::info!("Update downloaded: {}", info.version);
         state(app, |state| {
-            state.set_ready(info.version.clone(), Download { update, archive });
+            state.set_ready(update.signature.clone(), Download { update, archive });
         });
     }
     send(app, "update-downloaded", info);
@@ -294,11 +301,11 @@ mod tests {
     }
 
     #[test]
-    fn the_same_version_downloads_only_once() {
+    fn the_same_archive_downloads_only_once() {
         let mut state = UpdateState::default();
-        state.set_ready("2.1.0".to_owned(), "archive");
+        state.set_ready("signature of 2.1.0".to_owned(), "archive");
 
-        assert!(state.keep_only(Some("2.1.0")));
+        assert!(state.keep_only(Some("signature of 2.1.0")));
         assert_eq!(state.take_ready(), Some("archive"));
     }
 
@@ -321,10 +328,14 @@ mod tests {
 
     #[test]
     fn a_withdrawn_release_does_not_install_on_quit() {
-        // No newer release, an older one in its place, and a newer one.
-        for latest in [None, Some("2.0.1"), Some("2.2.0")] {
+        // No newer release, another version, and a corrected archive of 2.1.0.
+        for latest in [
+            None,
+            Some("signature of 2.0.1"),
+            Some("signature of the corrected 2.1.0"),
+        ] {
             let mut state = UpdateState::default();
-            state.set_ready("2.1.0".to_owned(), "archive");
+            state.set_ready("signature of 2.1.0".to_owned(), "archive");
 
             assert!(!state.keep_only(latest), "{latest:?}");
             assert_eq!(state.take_ready(), None, "{latest:?}");

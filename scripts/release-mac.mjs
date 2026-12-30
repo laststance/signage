@@ -38,6 +38,9 @@ const LATEST_JSON = join(DIST, 'latest.json')
 const LATEST_MAC_YML = join(DIST, 'latest-mac.yml')
 const TARGETS = { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' }
 
+/** Installed copies refuse an update that another Team signed. */
+const TEAM_ID = '895TNMSCMH'
+
 /** With these set, Tauri would notarize too. */
 const TAURI_NOTARIZE_VARIABLES = [
   'APPLE_ID',
@@ -90,7 +93,9 @@ async function findSigningIdentity(wanted) {
     '-p',
     'codesigning',
   )
-  const found = [...new Set(list.match(/Developer ID Application: [^"]+/g))]
+  const found = [
+    ...new Set(list.match(/Developer ID Application: [^"]+/g)),
+  ].filter((name) => name.endsWith(`(${TEAM_ID})`))
   const matches = wanted ? found.filter((name) => name === wanted) : found
   // Signing with a wrong identity would only fail after a long build.
   if (matches.length !== 1) {
@@ -157,6 +162,8 @@ const releasePaths = (arch, version) => ({
 async function buildApp(arch, identity) {
   const env = { ...process.env, APPLE_SIGNING_IDENTITY: identity }
   for (const name of TAURI_NOTARIZE_VARIABLES) delete env[name]
+  // Another directory would leave an old app where this script looks for the new.
+  env.CARGO_TARGET_DIR = join(ROOT, 'src-tauri/target')
   const target = TARGETS[arch]
   await retry('tauri build', async () =>
     run(env, 'pnpm', 'tauri', 'build', '--target', target, '--bundles', 'app'),

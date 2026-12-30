@@ -87,16 +87,27 @@ impl SettingsStore {
     ///   user who goes back to 1.x still finds their settings.
     pub fn open(path: PathBuf, v1_path: &Path) -> Self {
         // The new file wins as soon as it exists.
-        let (loaded, is_import) = match read(&path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => (read(v1_path), true),
-            loaded => (loaded, false),
-        };
+        let mut loaded = read(&path);
+        if let Err(error) = &loaded {
+            if error.kind() == ErrorKind::InvalidData {
+                // The next save writes a new file, so keep what the user had.
+                log::warn!("The settings file is broken: {error}");
+                if let Err(error) = fs::rename(&path, path.with_extension("json.broken")) {
+                    log::warn!("Failed to keep the broken settings: {error}");
+                }
+                loaded = Err(ErrorKind::NotFound.into());
+            }
+        }
+        let is_import = matches!(&loaded, Err(error) if error.kind() == ErrorKind::NotFound);
+        if is_import {
+            loaded = read(v1_path);
+        }
+
         let mut store = Self {
             path,
             current: Settings::default(),
             is_unread: false,
         };
-
         match loaded {
             Ok(settings) => {
                 store.current = settings;
@@ -108,11 +119,12 @@ impl SettingsStore {
                     }
                 }
             }
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            // The first launch ever, or a 1.x file that is not JSON.
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
             Err(error) => {
                 log::warn!("Using default settings: {error}");
-                // Broken JSON stays broken. Any other error may pass.
-                store.is_unread = error.kind() != ErrorKind::InvalidData;
+                // This error may pass, so the file must stay as it is.
+                store.is_unread = true;
             }
         }
         store
@@ -132,6 +144,10 @@ impl SettingsStore {
         if self.is_unread {
             return Err(io::Error::other("the saved settings could not be read"));
         }
+        // Another copy of Signage may have saved since the last read.
+        if let Ok(saved) = read(&self.path) {
+            self.current = saved;
+        }
         let previous = self.current.clone();
         change(&mut self.current);
         self.save().inspect_err(|_| self.current = previous)
@@ -142,7 +158,10 @@ impl SettingsStore {
         if let Some(directory) = self.path.parent() {
             fs::create_dir_all(directory)?;
         }
-        let temporary = self.path.with_extension("json.tmp");
+        // One name per process, so two copies never write into the same file.
+        let temporary = self
+            .path
+            .with_extension(format!("{}.tmp", std::process::id()));
         fs::write(&temporary, serde_json::to_string_pretty(&self.current)?)?;
         fs::rename(&temporary, &self.path)
     }
@@ -301,6 +320,49 @@ mod tests {
         assert!(store.get().show_in_menu_bar);
         assert!(!store.get().hide_app_icon);
         assert!(!store.get().start_at_login);
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_when_new_settings_are_saved() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        write(&path, r#"{"toggleShortcut":"F6""#);
+
+        // Act
+        let mut store = SettingsStore::open(path.clone(), &v1_path);
+        store
+            .update(|settings| settings.hide_app_icon = true)
+            .unwrap();
+
+        // Assert
+        let aside = path.with_extension("json.broken");
+        assert_eq!(
+            fs::read_to_string(aside).unwrap(),
+            r#"{"toggleShortcut":"F6""#
+        );
+    }
+
+    #[test]
+    fn two_running_copies_do_not_undo_each_others_settings() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        let mut first = SettingsStore::open(path.clone(), &v1_path);
+        let mut second = SettingsStore::open(path.clone(), &v1_path);
+
+        // Act
+        first
+            .update(|settings| settings.toggle_shortcut = "F6".to_owned())
+            .unwrap();
+        second
+            .update(|settings| settings.hide_app_icon = true)
+            .unwrap();
+
+        // Assert
+        let saved = SettingsStore::open(path, &v1_path);
+        assert_eq!(saved.get().toggle_shortcut, "F6");
+        assert!(saved.get().hide_app_icon);
     }
 
     #[test]

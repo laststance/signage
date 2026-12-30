@@ -31,8 +31,13 @@ pub fn get_settings(app: AppHandle) -> Settings {
 /// Handles the **Show in menu bar** switch.
 #[tauri::command]
 pub fn set_show_in_menu_bar(app: AppHandle, show: bool) -> CommandResult {
-    save(&app, |settings| settings.show_in_menu_bar = show)?;
-    tray::set_visible(&app, show)
+    tray::set_visible(&app, show)?;
+    save(&app, |settings| settings.show_in_menu_bar = show).inspect_err(|_| {
+        // Not saved, so the icon must match the switch, which goes back too.
+        if let Err(error) = tray::set_visible(&app, !show) {
+            log::error!("Failed to restore the menu bar icon: {error}");
+        }
+    })
 }
 
 /// Handles the **Hide App Icon** switch.

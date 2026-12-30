@@ -1,0 +1,359 @@
+//! The settings, stored as one JSON file in the app data directory.
+
+use std::{
+    fs,
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+use serde::Serialize;
+use serde_json::{Map, Value};
+use tauri::{AppHandle, Manager};
+
+use crate::shortcuts::DEFAULT_TOGGLE_SHORTCUT;
+
+/// What the Settings window edits.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub toggle_shortcut: String,
+    pub show_in_menu_bar: bool,
+    pub hide_app_icon: bool,
+    pub start_at_login: bool,
+    /// Keys this version does not know. Saving writes them back unchanged.
+    #[serde(flatten)]
+    unknown: Map<String, Value>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            toggle_shortcut: DEFAULT_TOGGLE_SHORTCUT.to_owned(),
+            show_in_menu_bar: true,
+            hide_app_icon: false,
+            start_at_login: false,
+            unknown: Map::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// Reads each key on its own, so one bad value never resets the others.
+    ///
+    /// Called by [`SettingsStore::open`] for the current file and for the file
+    /// that Signage 1.x (Electron) left behind.
+    fn from_json(text: &str) -> serde_json::Result<Self> {
+        let mut values: Map<String, Value> = serde_json::from_str(text)?;
+        let defaults = Self::default();
+
+        let toggle_shortcut = match values.remove("toggleShortcut") {
+            Some(Value::String(shortcut)) if !shortcut.trim().is_empty() => shortcut,
+            _ => defaults.toggle_shortcut,
+        };
+        let mut read_bool = |key: &str, default: bool| {
+            values
+                .remove(key)
+                .and_then(|value| value.as_bool())
+                .unwrap_or(default)
+        };
+
+        Ok(Self {
+            toggle_shortcut,
+            show_in_menu_bar: read_bool("showInMenuBar", defaults.show_in_menu_bar),
+            hide_app_icon: read_bool("hideAppIcon", defaults.hide_app_icon),
+            start_at_login: read_bool("startAtLogin", defaults.start_at_login),
+            unknown: values,
+        })
+    }
+}
+
+/// Keeps the current [`Settings`] in memory and on disk.
+///
+/// `main.rs` opens one store at launch. Commands change it through [`Self::update`].
+pub struct SettingsStore {
+    path: PathBuf,
+    current: Settings,
+    /// A file exists that could not be read. Saving would destroy it, so nothing
+    /// changes until the next launch reads it again.
+    is_unread: bool,
+}
+
+impl SettingsStore {
+    /// Loads the settings, or imports them on the first launch after 1.x.
+    ///
+    /// * `path` - File this version reads and writes.
+    /// * `v1_path` - File Signage 1.x wrote. It is only ever read, so a
+    ///   user who goes back to 1.x still finds their settings.
+    pub fn open(path: PathBuf, v1_path: &Path) -> Self {
+        // The new file wins as soon as it exists.
+        let (loaded, is_import) = match read(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => (read(v1_path), true),
+            loaded => (loaded, false),
+        };
+        let mut store = Self {
+            path,
+            current: Settings::default(),
+            is_unread: false,
+        };
+
+        match loaded {
+            Ok(settings) => {
+                store.current = settings;
+                // Write the import at once, so later 1.x changes cannot replace it.
+                if is_import {
+                    log::info!("Imported the settings of Signage 1.x");
+                    if let Err(error) = store.save() {
+                        log::error!("Failed to save the imported settings: {error}");
+                    }
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                log::warn!("Using default settings: {error}");
+                // Broken JSON stays broken. Any other error may pass.
+                store.is_unread = error.kind() != ErrorKind::InvalidData;
+            }
+        }
+        store
+    }
+
+    /// Returns the settings in memory. Used through [`with_store`].
+    pub fn get(&self) -> &Settings {
+        &self.current
+    }
+
+    /// Applies `change` and saves the result.
+    ///
+    /// # Errors
+    ///
+    /// Returns the file error. Memory and disk then both keep the old values.
+    pub fn update(&mut self, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
+        if self.is_unread {
+            return Err(io::Error::other("the saved settings could not be read"));
+        }
+        let previous = self.current.clone();
+        change(&mut self.current);
+        self.save().inspect_err(|_| self.current = previous)
+    }
+
+    /// Writes a temporary file first, so a crash never leaves half a file.
+    fn save(&self) -> io::Result<()> {
+        if let Some(directory) = self.path.parent() {
+            fs::create_dir_all(directory)?;
+        }
+        let temporary = self.path.with_extension("json.tmp");
+        fs::write(&temporary, serde_json::to_string_pretty(&self.current)?)?;
+        fs::rename(&temporary, &self.path)
+    }
+}
+
+/// Uses the store of the running app. Called wherever Rust needs a setting.
+pub fn with_store<R>(app: &AppHandle, use_store: impl FnOnce(&mut SettingsStore) -> R) -> R {
+    use_store(&mut app.state::<Mutex<SettingsStore>>().lock().unwrap())
+}
+
+/// Reads one settings file. Text that is not JSON gives [`ErrorKind::InvalidData`].
+fn read(path: &Path) -> io::Result<Settings> {
+    let text = fs::read_to_string(path)?;
+    Settings::from_json(&text).map_err(|error| io::Error::new(ErrorKind::InvalidData, error))
+}
+
+/// protects=the user's settings across launches and the update from 1.x;
+/// fails_when=a value is lost, reset or written to the 1.x file;
+/// no_claim=the real Application Support directory (VM run).
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// Paths of the current file and the 1.x file inside one temporary directory.
+    fn paths(directory: &TempDir) -> (PathBuf, PathBuf) {
+        (
+            directory
+                .path()
+                .join("com.laststance.signage/settings.json"),
+            directory.path().join("signage/settings.json"),
+        )
+    }
+
+    fn write(path: &PathBuf, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn first_launch_without_any_file_uses_the_defaults() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+
+        // Act
+        let store = SettingsStore::open(path, &v1_path);
+
+        // Assert
+        assert_eq!(store.get().toggle_shortcut, "CommandOrControl+Shift+S");
+        assert!(store.get().show_in_menu_bar);
+        assert!(!store.get().hide_app_icon);
+        assert!(!store.get().start_at_login);
+    }
+
+    #[test]
+    fn updating_from_1x_keeps_every_setting() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        let v1_text = r#"{
+  "toggleShortcut": "F6",
+  "showInMenuBar": false,
+  "hideAppIcon": true,
+  "startAtLogin": true
+}"#;
+        write(&v1_path, v1_text);
+
+        // Act
+        let store = SettingsStore::open(path.clone(), &v1_path);
+
+        // Assert
+        assert_eq!(store.get().toggle_shortcut, "F6");
+        assert!(!store.get().show_in_menu_bar);
+        assert!(store.get().hide_app_icon);
+        assert!(store.get().start_at_login);
+        assert!(path.exists());
+        assert_eq!(fs::read_to_string(&v1_path).unwrap(), v1_text);
+    }
+
+    #[test]
+    fn settings_saved_after_the_update_win_over_the_1x_file() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        write(&v1_path, r#"{"toggleShortcut":"F6"}"#);
+        write(&path, r#"{"toggleShortcut":"F7"}"#);
+
+        // Act
+        let store = SettingsStore::open(path, &v1_path);
+
+        // Assert
+        assert_eq!(store.get().toggle_shortcut, "F7");
+    }
+
+    #[test]
+    fn a_missing_key_gets_its_default_only() {
+        let settings = Settings::from_json(r#"{"hideAppIcon":true}"#).unwrap();
+
+        assert_eq!(settings.toggle_shortcut, "CommandOrControl+Shift+S");
+        assert!(settings.show_in_menu_bar);
+        assert!(settings.hide_app_icon);
+    }
+
+    #[test]
+    fn one_wrong_type_does_not_reset_the_other_settings() {
+        let settings = Settings::from_json(
+            r#"{"toggleShortcut":"F6","showInMenuBar":"yes","startAtLogin":true}"#,
+        )
+        .unwrap();
+
+        assert_eq!(settings.toggle_shortcut, "F6");
+        assert!(settings.show_in_menu_bar);
+        assert!(settings.start_at_login);
+    }
+
+    #[test]
+    fn saving_keeps_keys_this_version_does_not_know() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        write(&path, r#"{"toggleShortcut":"F6","theme":"dark"}"#);
+        let mut store = SettingsStore::open(path.clone(), &v1_path);
+
+        // Act
+        store
+            .update(|settings| settings.hide_app_icon = true)
+            .unwrap();
+
+        // Assert
+        let saved: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            saved,
+            serde_json::json!({
+                "toggleShortcut": "F6",
+                "showInMenuBar": true,
+                "hideAppIcon": true,
+                "startAtLogin": false,
+                "theme": "dark"
+            })
+        );
+    }
+
+    #[test]
+    fn a_broken_file_starts_the_app_with_defaults() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        write(&path, r#"{"toggleShortcut":"F6""#);
+
+        // Act
+        let store = SettingsStore::open(path, &v1_path);
+
+        // Assert
+        assert_eq!(store.get().toggle_shortcut, "CommandOrControl+Shift+S");
+        assert!(store.get().show_in_menu_bar);
+        assert!(!store.get().hide_app_icon);
+        assert!(!store.get().start_at_login);
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_old_setting() {
+        // Arrange: a file where the settings directory should be blocks the save.
+        let directory = TempDir::new().unwrap();
+        let blocked = directory.path().join("blocked");
+        fs::write(&blocked, "").unwrap();
+        let mut store = SettingsStore::open(
+            blocked.join("settings.json"),
+            &directory.path().join("none.json"),
+        );
+
+        // Act
+        let result = store.update(|settings| settings.hide_app_icon = true);
+
+        // Assert
+        assert!(result.is_err());
+        assert!(!store.get().hide_app_icon);
+    }
+    #[test]
+    fn an_unreadable_1x_file_is_imported_at_the_next_launch() {
+        // Arrange: a directory in place of the file makes reading fail.
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        fs::create_dir_all(&v1_path).unwrap();
+        let mut store = SettingsStore::open(path.clone(), &v1_path);
+        let change = store.update(|settings| settings.hide_app_icon = true);
+        assert!(change.is_err());
+        assert!(!path.exists());
+
+        // Act
+        fs::remove_dir(&v1_path).unwrap();
+        write(&v1_path, r#"{"toggleShortcut":"F6"}"#);
+        let store = SettingsStore::open(path, &v1_path);
+
+        // Assert
+        assert_eq!(store.get().toggle_shortcut, "F6");
+    }
+
+    #[test]
+    fn a_broken_1x_file_does_not_block_new_settings() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        write(&v1_path, "{");
+
+        // Act
+        let mut store = SettingsStore::open(path, &v1_path);
+        let result = store.update(|settings| settings.hide_app_icon = true);
+
+        // Assert
+        assert!(result.is_ok());
+        assert!(store.get().hide_app_icon);
+    }
+}

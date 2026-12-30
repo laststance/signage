@@ -1,0 +1,15 @@
+#!/bin/sh
+# Opens Signage after Signage 1.x (Electron) has updated itself to this version.
+#
+# The updater of 1.x replaces the app and then runs the updater of the new app:
+#   Contents/Frameworks/Squirrel.framework/Resources/ShipIt ___launch___ <app>
+# This app has no such updater. Without this file, Signage would quit on
+# "Restart" and not come back.
+#
+# Contents/Frameworks/Squirrel.framework is a link to this directory, because
+# macOS only accepts signed code in Contents/Frameworks.
+if [ "$1" = "___launch___" ]; then
+  /usr/bin/open "$2"
+fi
+# macOS starts this file again and again when it reports a failure.
+exit 0

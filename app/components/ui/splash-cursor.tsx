@@ -1,7 +1,7 @@
 'use client'
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useCallback } from 'react'
 
-import type { VisualMode } from '@/lib/types/visualMode'
+import { useVisualMode } from './use-visual-mode'
 
 export default function SplashCursor({
   // Add whatever props you like for customization
@@ -21,9 +21,9 @@ export default function SplashCursor({
   TRANSPARENT = true,
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const [visualMode, setVisualMode] = useState<VisualMode>('default')
-  const visualModeRef = useRef<VisualMode>('default')
-  const autoModeIntervalRef = useRef<NodeJS.Timeout | null>(null)
+  const visualMode = useVisualMode()
+  const visualModeRef = useRef(visualMode)
+  const autoModeIntervalRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const animationFrameRef = useRef<number | null>(null)
 
   // Store references to functions and state that need to be accessed from auto mode
@@ -61,32 +61,10 @@ export default function SplashCursor({
     }
   }, [])
 
-  // Handle visual mode state changes
+  // The pointer listeners below are added once, so they read the mode from a ref
   useEffect(() => {
-    const handleModeChange = (mode: VisualMode): void => {
-      setVisualMode(mode)
-      visualModeRef.current = mode
-    }
-
-    // Listen for mode changes from main process
-    if (window.api) {
-      window.api.receive('visual-mode-changed', handleModeChange)
-
-      // Get initial state
-      window.api
-        .invoke('visual-mode-get-state')
-        .then((initialState: VisualMode) => {
-          setVisualMode(initialState)
-          visualModeRef.current = initialState
-        })
-    }
-
-    return (): void => {
-      if (window.api) {
-        window.api.removeAllListeners('visual-mode-changed')
-      }
-    }
-  }, [])
+    visualModeRef.current = visualMode
+  }, [visualMode])
 
   // Handle auto mode interval (only active in 'auto' mode, not in 'blackmirror')
   useEffect(() => {

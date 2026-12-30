@@ -10,7 +10,7 @@ export default defineConfig([
       'out',
       '.gitignore',
       'landing/**',
-      'electron.vite.config.ts',
+      'src-tauri/target',
       'eslint.config.js',
     ],
   },

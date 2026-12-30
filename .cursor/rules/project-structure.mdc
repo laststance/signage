@@ -5,50 +5,53 @@ alwaysApply: true
 ---
 # Project Structure Guide
 
-This is a modern Electron application with React, TypeScript, Vite, and TailwindCSS. The project follows a clean separation between main and renderer processes.
+This is a macOS app with Tauri 2, React, TypeScript, Vite, and TailwindCSS. The Rust core and the pages are separate.
 
 ## 🏗️ Architecture Overview
 
 ```
 signage/
-├── app/                        # Renderer process (React frontend)
-├── lib/                        # Core Electron processes
-├── resources/                  # Static resources and build assets
+├── app/                        # Pages (React)
+├── lib/                        # Titlebar
+├── src-tauri/                  # Rust core and Tauri configuration
+├── scripts/                    # Release build
+├── landing/                    # Website (Next.js)
 └── Configuration files         # TypeScript, ESLint, Prettier, etc.
 ```
 
 ## 📁 Key Directories
 
-### `/app/` - Renderer Process
-- **[index.html](mdc:app/index.html)** - Entry HTML file for the renderer
-- **[renderer.tsx](mdc:app/renderer.tsx)** - Main renderer entry point
+### `/app/` - Pages
+- **[index.html](mdc:app/index.html)** - Main window
+- **[settings.html](mdc:app/settings.html)** - Settings window
 - **[components/](mdc:app/components/)** - React components
 - **[styles/](mdc:app/styles/)** - CSS and TailwindCSS files
-- **[assets/](mdc:app/assets/)** - Static assets (images, fonts)
-- **[lib/](mdc:app/lib/)** - Renderer-specific utilities
+- **[lib/](mdc:app/lib/)** - Commands and events of the Rust core, page utilities
 
-### `/lib/` - Electron Core
-- **[main/](mdc:lib/main/)** - Main process code (Electron main)
-- **[preload/](mdc:lib/preload/)** - Preload scripts for secure IPC
-- **[window/](mdc:lib/window/)** - Custom window and titlebar implementation
-- **[welcome/](mdc:lib/welcome/)** - Welcome screen components
+### `/lib/` - Shared Page Code
+- **[window/](mdc:lib/window/)** - Titlebar implementation
+
+### `/src-tauri/` - Rust Core
+- **[src/](mdc:src-tauri/src/)** - Windows, menus, shortcut, settings, login item, updates
+- **[bundle-files/](mdc:src-tauri/bundle-files/)** - Extra files inside `Signage.app`
+- **[capabilities/](mdc:src-tauri/capabilities/)** - What the pages may call
+- **[icons/](mdc:src-tauri/icons/)** - App icon
 
 ## 🔧 Configuration Files
-- **[package.json](mdc:package.json)** - Project dependencies and scripts
-- **[electron.vite.config.ts](mdc:electron.vite.config.ts)** - Vite build configuration for Electron
-- **[tsconfig.json](mdc:tsconfig.json)** - Main TypeScript configuration
-- **[tsconfig.web.json](mdc:tsconfig.web.json)** - Web-specific TypeScript config
-- **[tsconfig.node.json](mdc:tsconfig.node.json)** - Node.js TypeScript config
-- **[electron-builder.yml](mdc:electron-builder.yml)** - Electron packaging configuration
+- **[package.json](mdc:package.json)** - Dependencies, scripts and the app version
+- **[vite.config.ts](mdc:vite.config.ts)** - Vite and Vitest configuration
+- **[tsconfig.json](mdc:tsconfig.json)** - TypeScript configuration
+- **[src-tauri/tauri.conf.json](mdc:src-tauri/tauri.conf.json)** - App identity, CSP, bundle and updater
+- **[src-tauri/Cargo.toml](mdc:src-tauri/Cargo.toml)** - Rust dependencies
 
 ## 🛠️ Path Aliases
-The project uses path aliases configured in [electron.vite.config.ts](mdc:electron.vite.config.ts):
+The project uses path aliases configured in [vite.config.ts](mdc:vite.config.ts) and [tsconfig.json](mdc:tsconfig.json):
 - `@/app` → `./app`
 - `@/lib` → `./lib`
-- `@/resources` → `./resources`
 
 ## 🚀 Development Workflow
 - `pnpm dev` - Start development with hot reload
-- `pnpm build:mac` - Build for macOS (Universal)
+- `pnpm build:unpack` - Build an unsigned app
+- `pnpm build:mac` - Build the release files for Intel and Apple Silicon
 - `pnpm build:mac:intel` - Build for macOS Intel
 - `pnpm build:mac:apple` - Build for macOS Apple Silicon

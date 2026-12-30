@@ -16,31 +16,29 @@ import {
 import { Label } from '@/app/components/ui/label'
 import { Separator } from '@/app/components/ui/separator'
 import { Switch } from '@/app/components/ui/switch'
+import {
+  changeShortcut,
+  getSettings,
+  resetShortcut,
+  setHideAppIcon,
+  setShowInMenuBar,
+  setStartAtLogin,
+  type Settings,
+} from '@/app/lib/desktop'
 
 import ShortcutInput, { formatAcceleratorDisplay } from './ShortcutInput'
 
-interface Settings {
-  toggleShortcut: string
-  showInMenuBar: boolean
-  hideAppIcon: boolean
-  startAtLogin: boolean
+/** Shown for a moment, until the Rust core answers. */
+const INITIAL_SETTINGS: Settings = {
+  toggleShortcut: 'CommandOrControl+Shift+S',
+  showInMenuBar: true,
+  hideAppIcon: false,
+  startAtLogin: false,
 }
 
-const DEFAULT_SHORTCUT = 'CommandOrControl+Shift+S'
-
 export default function SettingsPage() {
-  const [settings, setSettings] = useState<Settings>({
-    toggleShortcut: DEFAULT_SHORTCUT,
-    showInMenuBar: true,
-    hideAppIcon: false,
-    startAtLogin: false,
-  })
-  const [originalSettings, setOriginalSettings] = useState<Settings>({
-    toggleShortcut: DEFAULT_SHORTCUT,
-    showInMenuBar: true,
-    hideAppIcon: false,
-    startAtLogin: false,
-  })
+  const [settings, setSettings] = useState(INITIAL_SETTINGS)
+  const [originalSettings, setOriginalSettings] = useState(INITIAL_SETTINGS)
   const [isSaving, setIsSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
 
@@ -48,19 +46,7 @@ export default function SettingsPage() {
   useEffect(() => {
     const loadSettings = async (): Promise<void> => {
       try {
-        const [currentShortcut, showInMenuBar, hideAppIcon, startAtLogin] =
-          await Promise.all([
-            window.api.invoke('shortcut-get-current'),
-            window.api.invoke('settings-get-show-in-menu-bar'),
-            window.api.invoke('settings-get-hide-app-icon'),
-            window.api.invoke('settings-get-start-at-login'),
-          ])
-        const initialSettings = {
-          toggleShortcut: currentShortcut || DEFAULT_SHORTCUT,
-          showInMenuBar: showInMenuBar ?? true,
-          hideAppIcon: hideAppIcon ?? false,
-          startAtLogin: startAtLogin ?? false,
-        }
+        const initialSettings = await getSettings()
         setSettings(initialSettings)
         setOriginalSettings(initialSettings)
       } catch (error) {
@@ -70,54 +56,91 @@ export default function SettingsPage() {
     loadSettings()
   }, [])
 
+  // The user may change the login item in System Settings and come back
+  useEffect(() => {
+    const refreshStartAtLogin = (): void => {
+      getSettings()
+        .then(({ startAtLogin }) => {
+          setSettings((prev) => ({ ...prev, startAtLogin }))
+          setOriginalSettings((prev) => ({ ...prev, startAtLogin }))
+        })
+        .catch((error: unknown) => {
+          console.error('Failed to refresh Start at Login:', error)
+        })
+    }
+    window.addEventListener('focus', refreshStartAtLogin)
+    return (): void => {
+      window.removeEventListener('focus', refreshStartAtLogin)
+    }
+  }, [])
+
   const handleShortcutChange = useCallback((shortcut: string) => {
     setSettings((prev) => ({ ...prev, toggleShortcut: shortcut }))
     setSaveMessage(null)
   }, [])
 
-  // Handle toggle changes with immediate effect
-  const handleShowInMenuBarChange = useCallback(async (checked: boolean) => {
-    setSettings((prev) => ({ ...prev, showInMenuBar: checked }))
-    setSaveMessage(null)
-    try {
-      await window.api.invoke('settings-set-show-in-menu-bar', checked)
-      setOriginalSettings((prev) => ({ ...prev, showInMenuBar: checked }))
-    } catch (error) {
-      console.error('Failed to update show in menu bar:', error)
-    }
-  }, [])
+  /**
+   * Shows a switch change at once, then applies it.
+   *
+   * The switch goes back when the change fails, so it never shows a state that
+   * macOS or the settings file does not have. Called by the three switches.
+   *
+   * @param apply - Sends the change to the Rust core.
+   * @param failureMessage - Shown when `apply` fails.
+   */
+  const applySwitch = useCallback(
+    async (
+      setting: 'showInMenuBar' | 'hideAppIcon' | 'startAtLogin',
+      checked: boolean,
+      apply: (checked: boolean) => Promise<void>,
+      failureMessage: string,
+    ) => {
+      setSettings((prev) => ({ ...prev, [setting]: checked }))
+      setSaveMessage(null)
+      try {
+        await apply(checked)
+        // Set both: a refresh with the old state may have arrived meanwhile.
+        setSettings((prev) => ({ ...prev, [setting]: checked }))
+        setOriginalSettings((prev) => ({ ...prev, [setting]: checked }))
+      } catch (error) {
+        console.error(`Failed to update ${setting}:`, error)
+        setSettings((prev) => ({ ...prev, [setting]: !checked }))
+        setSaveMessage(failureMessage)
+      }
+    },
+    [],
+  )
 
-  const handleHideAppIconChange = useCallback(async (checked: boolean) => {
-    setSettings((prev) => ({ ...prev, hideAppIcon: checked }))
-    setSaveMessage(null)
-    try {
-      await window.api.invoke('settings-set-hide-app-icon', checked)
-      setOriginalSettings((prev) => ({ ...prev, hideAppIcon: checked }))
-    } catch (error) {
-      console.error('Failed to update hide app icon:', error)
-    }
-  }, [])
+  const handleShowInMenuBarChange = async (checked: boolean): Promise<void> =>
+    applySwitch(
+      'showInMenuBar',
+      checked,
+      setShowInMenuBar,
+      'Could not change Show in menu bar.',
+    )
 
-  const handleStartAtLoginChange = useCallback(async (checked: boolean) => {
-    setSettings((prev) => ({ ...prev, startAtLogin: checked }))
-    setSaveMessage(null)
-    try {
-      await window.api.invoke('settings-set-start-at-login', checked)
-      setOriginalSettings((prev) => ({ ...prev, startAtLogin: checked }))
-    } catch (error) {
-      console.error('Failed to update start at login:', error)
-    }
-  }, [])
+  const handleHideAppIconChange = async (checked: boolean): Promise<void> =>
+    applySwitch(
+      'hideAppIcon',
+      checked,
+      setHideAppIcon,
+      'Could not change Hide App Icon.',
+    )
+
+  const handleStartAtLoginChange = async (checked: boolean): Promise<void> =>
+    applySwitch(
+      'startAtLogin',
+      checked,
+      setStartAtLogin,
+      'Could not change Start at Login. Check Login Items in System Settings.',
+    )
 
   const handleSave = useCallback(async () => {
     setIsSaving(true)
     setSaveMessage(null)
 
     try {
-      const success = await window.api.invoke(
-        'shortcut-change',
-        settings.toggleShortcut,
-      )
+      const success = await changeShortcut(settings.toggleShortcut)
       if (success) {
         setOriginalSettings((prev) => ({
           ...prev,
@@ -143,13 +166,11 @@ export default function SettingsPage() {
     setSaveMessage(null)
 
     try {
-      const success = await window.api.invoke('shortcut-reset')
+      const success = await resetShortcut()
       if (success) {
-        setSettings((prev) => ({ ...prev, toggleShortcut: DEFAULT_SHORTCUT }))
-        setOriginalSettings((prev) => ({
-          ...prev,
-          toggleShortcut: DEFAULT_SHORTCUT,
-        }))
+        const { toggleShortcut } = await getSettings()
+        setSettings((prev) => ({ ...prev, toggleShortcut }))
+        setOriginalSettings((prev) => ({ ...prev, toggleShortcut }))
         setSaveMessage('Settings reset to default!')
         setTimeout(() => setSaveMessage(null), 3000)
       } else {

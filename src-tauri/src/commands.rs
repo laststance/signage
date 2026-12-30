@@ -52,12 +52,16 @@ pub fn set_hide_app_icon(app: AppHandle, hide: bool) -> CommandResult {
 #[tauri::command]
 pub fn set_start_at_login(app: AppHandle, start: bool) -> CommandResult {
     login_item::set_enabled(start)?;
-    // macOS has the real state now. The file is only for a return to 1.x or a
-    // development build, so a failed save must not look like a failed change.
-    if let Err(error) = save(&app, |settings| settings.start_at_login = start) {
-        log::warn!("{error}");
+    let saved = save(&app, |settings| settings.start_at_login = start);
+    // In the packaged app, macOS has the real state. The file is only for a
+    // return to 1.x, so a failed save must not look like a failed change.
+    if login_item::is_enabled().is_some() {
+        return saved.or_else(|error| {
+            log::warn!("{error}");
+            Ok(())
+        });
     }
-    Ok(())
+    saved
 }
 
 /// Handles **Save Changes** in Settings.

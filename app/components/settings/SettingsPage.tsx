@@ -104,8 +104,10 @@ export default function SettingsPage() {
         setOriginalSettings((prev) => ({ ...prev, [setting]: checked }))
       } catch (error) {
         console.error(`Failed to update ${setting}:`, error)
-        setSettings((prev) => ({ ...prev, [setting]: !checked }))
         setSaveMessage(failureMessage)
+        // Ask Rust for the value, because the user may have clicked twice
+        const saved = await getSettings()
+        setSettings((prev) => ({ ...prev, [setting]: saved[setting] }))
       }
     },
     [],

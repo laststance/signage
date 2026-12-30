@@ -153,15 +153,18 @@ impl SettingsStore {
         self.save().inspect_err(|_| self.current = previous)
     }
 
+    /// Has one name per process, so two copies never write into the same file.
+    fn temporary_path(&self) -> PathBuf {
+        self.path
+            .with_extension(format!("{}.tmp", std::process::id()))
+    }
+
     /// Writes a temporary file first, so a crash never leaves half a file.
     fn save(&self) -> io::Result<()> {
         if let Some(directory) = self.path.parent() {
             fs::create_dir_all(directory)?;
         }
-        // One name per process, so two copies never write into the same file.
-        let temporary = self
-            .path
-            .with_extension(format!("{}.tmp", std::process::id()));
+        let temporary = self.temporary_path();
         fs::write(&temporary, serde_json::to_string_pretty(&self.current)?)?;
         fs::rename(&temporary, &self.path)
     }
@@ -367,22 +370,25 @@ mod tests {
 
     #[test]
     fn a_failed_save_keeps_the_old_setting() {
-        // Arrange: a file where the settings directory should be blocks the save.
+        // Arrange: a directory with the name of the temporary file blocks the save.
         let directory = TempDir::new().unwrap();
-        let blocked = directory.path().join("blocked");
-        fs::write(&blocked, "").unwrap();
-        let mut store = SettingsStore::open(
-            blocked.join("settings.json"),
-            &directory.path().join("none.json"),
-        );
+        let (path, v1_path) = paths(&directory);
+        write(&path, r#"{"toggleShortcut":"F6"}"#);
+        let mut store = SettingsStore::open(path.clone(), &v1_path);
+        fs::create_dir(store.temporary_path()).unwrap();
 
         // Act
-        let result = store.update(|settings| settings.hide_app_icon = true);
+        let result = store.update(|settings| settings.toggle_shortcut = "F7".to_owned());
 
         // Assert
         assert!(result.is_err());
-        assert!(!store.get().hide_app_icon);
+        assert_eq!(store.get().toggle_shortcut, "F6");
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            r#"{"toggleShortcut":"F6"}"#
+        );
     }
+
     #[test]
     fn an_unreadable_1x_file_is_imported_at_the_next_launch() {
         // Arrange: a directory in place of the file makes reading fail.

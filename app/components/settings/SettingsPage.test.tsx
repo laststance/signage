@@ -96,6 +96,30 @@ test('Start at Login goes back to off when macOS refuses', async () => {
   ).not.toBeChecked()
 })
 
+test('two failed clicks on a switch leave it at the saved value', async () => {
+  // Arrange: both changes wait until the test lets them fail.
+  const failures: (() => void)[] = []
+  mockIPC(async (command) => {
+    if (command === 'get_settings') return SAVED_SETTINGS
+    return new Promise((_resolve, reject) => {
+      failures.push(() => reject(new Error('Failed to save settings')))
+    })
+  })
+  const user = await renderLoadedPage()
+  const hideAppIcon = screen.getByRole('switch', { name: 'Hide App Icon' })
+
+  // Act
+  await user.click(hideAppIcon)
+  await user.click(hideAppIcon)
+  failures.forEach((fail) => fail())
+
+  // Assert
+  expect(
+    await screen.findByText('Could not change Hide App Icon.'),
+  ).toBeVisible()
+  await waitFor(() => expect(hideAppIcon).not.toBeChecked())
+})
+
 test('Start at Login follows a change made in System Settings', async () => {
   // Arrange
   let startAtLogin = false

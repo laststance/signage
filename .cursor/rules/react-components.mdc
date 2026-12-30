@@ -14,12 +14,6 @@ This project uses React 19 with TypeScript and modern practices for building the
 - **Main App**: [app/components/App.tsx](mdc:app/components/App.tsx)
 - **UI Components**: [app/components/ui/](mdc:app/components/ui/)
 
-### Welcome Kit
-- **Location**: [lib/welcome/](mdc:lib/welcome/)
-- **Purpose**: Welcome screen and onboarding components
-- **Contents**: [lib/welcome/contents/](mdc:lib/welcome/contents/)
-- **Icons**: [lib/welcome/icons/](mdc:lib/welcome/icons/)
-
 ## 🎨 Styling & Design System
 
 ### TailwindCSS Configuration
@@ -48,7 +42,7 @@ This project uses React 19 with TypeScript and modern practices for building the
 
 ### Best Practices
 - Use React's built-in state management for local state
-- Leverage Electron's IPC for cross-process communication
+- Use [app/lib/desktop.ts](mdc:app/lib/desktop.ts) to talk to the Rust core
 - Consider context for theme/global state
 
 ## 🎯 Component Patterns
@@ -75,16 +69,16 @@ interface ComponentProps {
 - Theme state managed through custom window implementation
 - TailwindCSS dark mode utilities available
 
-## 🧩 Integration with Electron
+## 🧩 Integration with Tauri
 
-### Window API Access
+### Commands and Events
 ```typescript
-// Access Electron APIs through preload
-window.api.invoke('get-app-version')
-window.api.send('toggle-theme')
+import { runAction, subscribe } from '@/app/lib/desktop'
+
+await runAction('toggle-fullscreen')
+useEffect(() => subscribe('visual-mode-changed', setVisualMode), [])
 ```
 
 ### Asset Handling
 - Static assets in [app/assets/](mdc:app/assets/)
 - Build-time asset processing through Vite
-- Resource files in [resources/](mdc:resources/)

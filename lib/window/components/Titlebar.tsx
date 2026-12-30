@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react'
 
+import { runAction } from '@/app/lib/desktop'
+
 import type { TitlebarMenu, TitlebarMenuItem } from '../titlebarMenus'
 
 import { useTitlebarContext } from './TitlebarContext'
@@ -9,7 +11,6 @@ export const Titlebar = () => {
   const { title, titleCentered, menuItems } = useWindowContext().titlebar
   const { menusVisible, setMenusVisible, closeActiveMenu } =
     useTitlebarContext()
-  const wcontext = useWindowContext().window
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent): void => {
@@ -31,11 +32,11 @@ export const Titlebar = () => {
   }, [menusVisible])
 
   return (
-    <div
-      className={`window-titlebar ${wcontext?.platform ? `platform-${wcontext.platform}` : ''}`}
-    >
+    // The drag region only covers elements that carry the attribute themselves.
+    <div className="window-titlebar" data-tauri-drag-region>
       <div
         className="window-titlebar-title"
+        data-tauri-drag-region
         {...(titleCentered && { 'data-centered': true })}
         style={{ visibility: menusVisible ? 'hidden' : 'visible' }}
       >
@@ -147,18 +148,8 @@ const TitlebarMenuPopupItem = ({ item }: { item: TitlebarMenuItem }) => {
   const { setActiveMenuIndex } = useTitlebarContext()
 
   function handleAction(): void {
-    // Check if the item has a valid action callback
-    if (typeof item.actionCallback === 'function') {
-      item.actionCallback()
-      setActiveMenuIndex(null)
-      return
-    }
-
-    // Invoke the action with the provided parameters
-    window.api.invoke(
-      item.action!,
-      ...(item.actionParams ? item.actionParams : []),
-    )
+    item.actionCallback?.()
+    if (item.action) runAction(item.action).catch(console.error)
     setActiveMenuIndex(null)
   }
 

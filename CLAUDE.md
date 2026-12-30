@@ -4,66 +4,67 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Signage is an Electron desktop application featuring an interactive WebGL fluid dynamics screensaver. Built with React 19, TypeScript, Vite, and TailwindCSS, it runs exclusively on macOS.
+Signage is a Tauri 2 desktop application featuring an interactive WebGL fluid dynamics screensaver. The core is Rust. The pages use React 19, TypeScript, Vite, and TailwindCSS and run in the WebKit of macOS. It runs exclusively on macOS 13 and later.
+
+Versions 1.x used Electron. Those installs still update themselves through every new release, see [Auto-Update System](#auto-update-system).
 
 ## Development Commands
 
 ```bash
 # Development
-pnpm dev           # Start dev server with hot reload
+pnpm dev           # Start the app with hot reload
 pnpm typecheck     # Run TypeScript type checking
-pnpm lint          # Lint and auto-fix code issues
+pnpm lint          # Lint code
+pnpm lint:fix      # Lint and auto-fix code issues
 pnpm format        # Format code with Prettier
+pnpm test          # Test the pages (Vitest) and the release scripts (node --test)
+pnpm lint:rust     # rustfmt and Clippy
+pnpm test:rust     # Rust tests
 
 # Building (macOS only)
 APPLE_KEYCHAIN_PROFILE=signage-notarize pnpm build:mac         # Build signed & notarized (x64 and arm64)
 APPLE_KEYCHAIN_PROFILE=signage-notarize pnpm build:mac:intel   # Build signed & notarized (Intel only)
 APPLE_KEYCHAIN_PROFILE=signage-notarize pnpm build:mac:apple   # Build signed & notarized (Apple Silicon only)
-pnpm build:unpack                                               # Build unpacked (no signing)
+pnpm build:unpack                                               # Build unsigned app
 ```
 
-**Node Version**: 22.16.0 (managed by Volta)
-**Package Manager**: pnpm (preferred)
+`lint:rust` and `test:rust` embed the built pages, so run `pnpm build:web` once before.
+
+**Node Version**: 26.12.1 (managed by Volta)
+**Package Manager**: pnpm
+**Rust**: stable. Intel builds need `rustup target add x86_64-apple-darwin`.
 
 ## Architecture Overview
 
-### Multi-Process Architecture
+### Rust Core and Pages
 
-Electron applications run in separate processes:
+1. **Rust core** ([src-tauri/src/](src-tauri/src/))
+   - [main.rs](src-tauri/src/main.rs): start, plugins and the command list
+   - [windows.rs](src-tauri/src/windows.rs): main window, Settings window, Dock icon
+   - [menu.rs](src-tauri/src/menu.rs), [tray.rs](src-tauri/src/tray.rs): app menu and menu bar icon
+   - [shortcuts.rs](src-tauri/src/shortcuts.rs): global shortcut
+   - [settings.rs](src-tauri/src/settings.rs): `settings.json`, with the import from 1.x
+   - [login_item.rs](src-tauri/src/login_item.rs): Start at Login
+   - [updater.rs](src-tauri/src/updater.rs): automatic updates
+   - [commands.rs](src-tauri/src/commands.rs), [events.rs](src-tauri/src/events.rs): what the pages call and receive
 
-1. **Main Process** ([lib/main/main.ts](lib/main/main.ts))
-   - Controls application lifecycle
-   - Creates browser windows
-   - Handles native OS APIs and file system access
-   - Manages application menu ([lib/main/menu.ts](lib/main/menu.ts))
-
-2. **Renderer Process** ([app/renderer.tsx](app/renderer.tsx))
-   - Runs the React application
-   - Limited access to Node.js APIs for security
-   - Communicates with main process via IPC
-
-3. **Preload Scripts** ([lib/preload/preload.ts](lib/preload/preload.ts))
-   - Secure bridge between main and renderer
-   - Exposes controlled API to renderer ([lib/preload/api.ts](lib/preload/api.ts))
+2. **Pages** ([app/renderer.tsx](app/renderer.tsx), [app/settings-renderer.tsx](app/settings-renderer.tsx))
+   - Run the React application in WebKit
+   - No access to files or the OS; they call the Rust core
 
 ### IPC Communication Pattern
 
-The application uses a secure IPC system defined in preload scripts:
+[app/lib/desktop.ts](app/lib/desktop.ts) is the only file that calls Tauri. It has one typed function per command and `subscribe` for events:
 
 ```typescript
-// Renderer → Main (one-way)
-window.api.send('channel-name', ...args)
+// Page → Rust, with an answer
+const isSaved = await changeShortcut('F6')
 
-// Main → Renderer (listener)
-window.api.receive('channel-name', (data) => {
-  console.log(data)
-})
-
-// Renderer ↔ Main (request-response)
-const result = await window.api.invoke('channel-name', ...args)
+// Rust → page. Returns a function that stops listening.
+useEffect(() => subscribe('visual-mode-changed', setVisualMode), [])
 ```
 
-IPC handlers are registered in [lib/window/ipcEvents.ts](lib/window/ipcEvents.ts) using the `registerWindowIPC()` function.
+Commands are in [src-tauri/src/commands.rs](src-tauri/src/commands.rs) and listed in `main.rs`. [src-tauri/capabilities/default.json](src-tauri/capabilities/default.json) lists the Tauri APIs the pages may use.
 
 ### Visual Mode System
 
@@ -71,49 +72,42 @@ A key architectural feature is the visual mode toggle:
 
 - **Default Mode**: User-controlled interaction (mouse/touch)
 - **Auto Mode**: Automated random fluid movements
+- **Black Mirror Mode**: Black screen
 
 **Flow**:
 
-1. Menu selection in [lib/main/menu.ts](lib/main/menu.ts) (`setVisualMode()`)
-2. State stored in main process (`isAutoMode` variable)
-3. IPC event `visual-mode-changed` sent to renderer
-4. [app/components/ui/splash-cursor.tsx](app/components/ui/splash-cursor.tsx) listens and adjusts behavior
+1. Selection in the app menu or the menu bar menu ([src-tauri/src/menu.rs](src-tauri/src/menu.rs))
+2. `visual_mode::set` stores the mode, checks the item in both menus and sends `visual-mode-changed` to the main window
+3. [app/components/ui/use-visual-mode.ts](app/components/ui/use-visual-mode.ts) listens, and asks for the current mode after a reload
+4. [app/components/ui/splash-cursor.tsx](app/components/ui/splash-cursor.tsx) adjusts its behavior
 5. Auto mode generates random movements via `generateRandomMovement()`
 
-This pattern demonstrates main-to-renderer state synchronization.
+### Dock Icon
+
+With **Hide App Icon** on, the Dock icon shows only while a Signage window has focus, because macOS shows no app menu for an app without a Dock icon. `bring_to_front` in `windows.rs` brings the icon back before the window. In the other order, macOS keeps the menu of the other app.
 
 ## Path Aliases
 
-Configured in [electron.vite.config.ts](electron.vite.config.ts):
+Configured in [vite.config.ts](vite.config.ts) and [tsconfig.json](tsconfig.json):
 
-- `@/app` → `./app` (renderer code)
-- `@/lib` → `./lib` (main/preload code)
-- `@/resources` → `./resources` (build assets)
+- `@/app` → `./app` (pages)
+- `@/lib` → `./lib` (titlebar)
 
 ## Build Configuration
 
-### TypeScript Configurations
+### Vite
 
-Three separate configs for different contexts:
+[vite.config.ts](vite.config.ts) builds `app/index.html` and `app/settings.html` into `out/`. The target is Safari 16, the WebKit of macOS 13. Vitest uses the same file.
 
-- **[tsconfig.json](tsconfig.json)**: Main configuration
-- **[tsconfig.web.json](tsconfig.web.json)**: Renderer process (web environment)
-- **[tsconfig.node.json](tsconfig.node.json)**: Main process (Node.js environment)
+### Tauri
 
-### Electron Vite Configuration
+[src-tauri/tauri.conf.json](src-tauri/tauri.conf.json) has the app identity, CSP, bundle and updater settings. The version comes from `package.json`.
 
-[electron.vite.config.ts](electron.vite.config.ts) defines three separate build targets:
+Do not change `identifier`, `productName`, the signing Team or `plugins.updater.pubkey`. Installed copies refuse an update when one of them differs.
 
-- **main**: Entry `lib/main/main.ts` → Output `out/main/main.js`
-- **preload**: Entry `lib/preload/preload.ts` → Output `out/preload/preload.js`
-- **renderer**: Root `./app`, Entry `app/index.html` → Output `out/renderer/`
+### Extra Bundle Files
 
-### Platform-Specific Window Handling
-
-[lib/main/app.ts](lib/main/app.ts) provides macOS-specific window configuration:
-
-- Frameless window with `titleBarStyle: 'hiddenInset'` for native macOS look
-- Menu toggle via Option (⌥) key
+[src-tauri/bundle-files/](src-tauri/bundle-files/) puts a `ShipIt` script into `Signage.app`. The updater of 1.x starts it to reopen the app after the update. `Contents/Frameworks/Squirrel.framework` is a link to it.
 
 ## Key Components
 
@@ -124,25 +118,24 @@ Three separate configs for different contexts:
 - Implements Navier-Stokes equations for fluid simulation
 - Dual-mode operation (user-controlled vs auto)
 - Uses multiple shader programs (splat, advection, divergence, pressure, etc.)
-- Listens to `visual-mode-changed` IPC event for mode switching
+- Gets the mode from `useVisualMode`
 - Auto mode generates random movements at 100-500ms intervals
 
 ### Custom Window System
 
 [lib/window/](lib/window/) directory contains:
 
-- **[titlebarMenus.ts](lib/window/titlebarMenus.ts)**: Menu structure definition
-- **[ipcEvents.ts](lib/window/ipcEvents.ts)**: IPC handler registration
+- **[titlebarMenus.ts](lib/window/titlebarMenus.ts)**: Titlebar menu, shown with the Option (⌥) key
 - **[components/Titlebar.tsx](lib/window/components/Titlebar.tsx)**: Custom titlebar UI
-- Menu includes window controls, edit operations, and visual mode toggle
+- The items use the same `Action` names as the native menus in `menu.rs`
 
 ### Auto-Update System
 
-The application uses `electron-updater` for automatic updates with a VS Code/Slack-style UX pattern.
+The application uses `tauri-plugin-updater` for automatic updates with a VS Code/Slack-style UX pattern.
 
 **Components**:
 
-- **[lib/main/updater.ts](lib/main/updater.ts)**: Main process auto-updater logic
+- **[src-tauri/src/updater.rs](src-tauri/src/updater.rs)**: Update checks, download and installation
 - **[app/components/ui/update-banner.tsx](app/components/ui/update-banner.tsx)**: Non-intrusive update notification banner
 
 **Flow**:
@@ -151,13 +144,15 @@ The application uses `electron-updater` for automatic updates with a VS Code/Sla
 2. Updates download silently in background
 3. User sees non-intrusive banner at window bottom when update is ready
 4. User clicks "Restart" to install, or dismisses to continue working
-5. Update auto-installs on next app quit (`autoInstallOnAppQuit: true`)
+5. Update auto-installs on next app quit
 
 **Security Configuration**:
 
-- `allowDowngrade: false` - Prevents downgrade attacks (CVE-2024-39698 mitigation)
-- `allowPrerelease: false` - Only stable releases
-- Updates served from GitHub Releases (requires ZIP artifacts)
+- Updates are signed with the updater key, and `tauri.conf.json` has the public key
+- `requireSignedVersion` - The signature names the version, so an old archive cannot pose as a new one
+- Updates served from GitHub Releases
+
+**Signage 1.x**: Electron installs read `latest-mac.yml` and a ZIP from the newest release and replace themselves with the Tauri app. So every release keeps both files.
 
 **IPC Events**:
 
@@ -168,7 +163,7 @@ The application uses `electron-updater` for automatic updates with a VS Code/Sla
 - `update-downloaded` - Ready to install
 - `update-error` - Error occurred
 
-**Manual Check**: Help menu → "Check for Updates..."
+**Manual Check**: Help menu → "Check for Updates…"
 
 ## Styling & UI
 
@@ -185,10 +180,9 @@ Styles located in [app/styles/](app/styles/):
 
 ## Security Considerations
 
-- Context isolation enabled by default
-- Node integration disabled in renderer
-- Preload scripts provide controlled API exposure
-- Sandbox mode disabled ([lib/main/app.ts](lib/main/app.ts)) - required for Electron functionality
+- The pages can only call the commands in `commands.rs` and the APIs in `capabilities/default.json`
+- The CSP in `tauri.conf.json` allows no remote scripts
+- Updates install only with a valid signature for their version
 
 ## Release Procedure
 
@@ -198,7 +192,9 @@ When releasing a new version, follow these steps in order:
 
 - [ ] All feature/fix commits completed and pushed
 - [ ] TypeScript passes: `pnpm typecheck`
-- [ ] Lint passes: `pnpm lint`
+- [ ] Lint passes: `pnpm lint` and `pnpm lint:rust`
+- [ ] Tests pass: `pnpm test` and `pnpm test:rust`
+- [ ] Intel target installed: `rustup target add x86_64-apple-darwin`
 - [ ] Working tree is clean: `git status`
 
 ### 1. Bump Version
@@ -223,7 +219,9 @@ git push origin main
 APPLE_KEYCHAIN_PROFILE=signage-notarize pnpm build:mac
 ```
 
-**Note**: If the build fails due to network timeout, retry with architecture-specific commands:
+The script needs the notarytool profile `signage-notarize`, the "Developer ID Application" identity, the updater key `~/.tauri/signage.key` and its password in the login keychain (service `signage-updater-key`). Installed copies accept updates signed with this key only, so keep a backup of both.
+
+**Note**: If one architecture fails, run its command again. The other one's files stay in `dist/`, and the manifests appear once both are complete and come from the same commit:
 
 ```bash
 # Apple Silicon only
@@ -235,13 +233,16 @@ APPLE_KEYCHAIN_PROFILE=signage-notarize pnpm build:mac:intel
 
 Build outputs in `dist/`:
 
-| File                          | Description                         |
-| ----------------------------- | ----------------------------------- |
-| `signage-X.Y.Z-arm64.dmg`     | Apple Silicon DMG                   |
-| `signage-X.Y.Z-x64.dmg`       | Intel DMG                           |
-| `Signage-X.Y.Z-arm64-mac.zip` | Apple Silicon ZIP                   |
-| `Signage-X.Y.Z-mac.zip`       | Intel ZIP                           |
-| `latest-mac.yml`              | **Auto-update manifest (REQUIRED)** |
+| File                                    | Description                            |
+| --------------------------------------- | -------------------------------------- |
+| `signage-X.Y.Z-arm64.dmg`               | Apple Silicon DMG                      |
+| `signage-X.Y.Z-x64.dmg`                 | Intel DMG                              |
+| `Signage-X.Y.Z-arm64.app.tar.gz` (.sig) | Apple Silicon update for Signage 2.x   |
+| `Signage-X.Y.Z-x64.app.tar.gz` (.sig)   | Intel update for Signage 2.x           |
+| `latest.json`                           | **Update manifest for 2.x (REQUIRED)** |
+| `Signage-X.Y.Z-arm64-mac.zip`           | Apple Silicon update for Signage 1.x   |
+| `Signage-X.Y.Z-mac.zip`                 | Intel update for Signage 1.x           |
+| `latest-mac.yml`                        | **Update manifest for 1.x (REQUIRED)** |
 
 ### 3. Create GitHub Release
 
@@ -261,12 +262,15 @@ EOF
 )" \
   dist/signage-X.Y.Z-arm64.dmg \
   dist/signage-X.Y.Z-x64.dmg \
+  dist/Signage-X.Y.Z-arm64.app.tar.gz \
+  dist/Signage-X.Y.Z-x64.app.tar.gz \
+  dist/latest.json \
   dist/Signage-X.Y.Z-arm64-mac.zip \
   dist/Signage-X.Y.Z-mac.zip \
   dist/latest-mac.yml
 ```
 
-**IMPORTANT**: Always include `latest-mac.yml` - without it, auto-update will fail with 404 error.
+**IMPORTANT**: Every release needs `latest.json` and `latest-mac.yml`. Signage 2.x reads the first one. Signage 1.x (Electron) reads the second one from the newest release, whatever version that is. Without them, auto-update fails with a 404 error.
 
 ### 4. Update Landing Page Download Links
 
@@ -294,7 +298,7 @@ Landing page auto-deploys via Vercel on push to main branch.
 
 ### Post-Release Verification
 
-- [ ] GitHub Release page shows all 4 assets (2 DMGs + 2 ZIPs)
+- [ ] GitHub Release page shows all 8 assets (2 DMGs, 2 `.app.tar.gz`, 2 ZIPs, `latest.json`, `latest-mac.yml`)
 - [ ] Landing page links download correct version
 - [ ] DMG installs and runs correctly on Apple Silicon
 - [ ] DMG installs and runs correctly on Intel Mac

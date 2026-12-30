@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 
 import type { TitlebarMenu } from '../titlebarMenus'
 
@@ -7,15 +7,6 @@ import { TitlebarContextProvider } from './TitlebarContext'
 
 interface WindowContextProps {
   titlebar: TitlebarProps
-  readonly window: WindowInitProps
-}
-
-interface WindowInitProps {
-  width: number
-  height: number
-  maximizable: boolean
-  minimizable: boolean
-  platform: string
 }
 
 interface WindowContextProviderProps {
@@ -26,7 +17,6 @@ interface WindowContextProviderProps {
 export interface TitlebarProps {
   title: string
   titleCentered?: boolean
-  icon?: string
   menuItems?: TitlebarMenu[]
 }
 
@@ -36,11 +26,8 @@ export const WindowContextProvider = ({
   children,
   titlebar,
 }: WindowContextProviderProps) => {
-  const [initProps, setInitProps] = useState<WindowInitProps | undefined>()
-
   const defaultTitlebar: TitlebarProps = {
     title: '',
-    icon: 'appIcon.png',
     titleCentered: false,
     menuItems: [],
   }
@@ -49,11 +36,6 @@ export const WindowContextProvider = ({
   titlebar = { ...defaultTitlebar, ...titlebar }
 
   useEffect(() => {
-    // Load window init props
-    window.api
-      .invoke('init-window')
-      .then((value: WindowInitProps) => setInitProps(value))
-
     // Add class to parent element
     const parent = document.querySelector('.window-content')?.parentElement
     if (parent) {
@@ -62,7 +44,7 @@ export const WindowContextProvider = ({
   }, [])
 
   return (
-    <WindowContext.Provider value={{ titlebar, window: initProps! }}>
+    <WindowContext.Provider value={{ titlebar }}>
       <TitlebarContextProvider>
         <Titlebar />
       </TitlebarContextProvider>

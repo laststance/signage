@@ -5,7 +5,7 @@ alwaysApply: true
 ---
 # Development Workflow & Best Practices
 
-Guidelines for developing, building, and maintaining the Electron React signage application.
+Guidelines for developing, building, and maintaining the Signage app.
 
 ## 🚀 Development Scripts
 
@@ -17,16 +17,19 @@ pnpm dev
 # Format code with Prettier
 pnpm format
 
-# Lint and fix code issues
+# Lint, typecheck and test the pages
 pnpm lint
+pnpm typecheck
+pnpm test
 
-# Preview production build
-pnpm start
+# Lint and test the Rust core (run `pnpm build:web` once before)
+pnpm lint:rust
+pnpm test:rust
 ```
 
 ### Build Commands
 ```bash
-# Build for macOS (Universal - x64 and arm64)
+# Build the release files for Intel and Apple Silicon
 pnpm build:mac
 
 # Build for macOS Intel only
@@ -35,100 +38,86 @@ pnpm build:mac:intel
 # Build for macOS Apple Silicon only
 pnpm build:mac:apple
 
-# Build unpacked
+# Build an unsigned app
 pnpm build:unpack
 ```
 
 ## 🛠️ Development Environment
 
 ### Prerequisites
-- **Node.js**: v22.16.0 (managed by Volta - see [package.json](mdc:package.json))
-- **Package Manager**: pnpm (preferred), npm, yarn, or bun
+- **Node.js**: managed by Volta - see [package.json](mdc:package.json)
+- **Package Manager**: pnpm
+- **Rust**: stable, from [rustup](https://rustup.rs)
 - **OS Support**: macOS
 
 ### Hot Module Replacement
-- **Renderer**: Full HMR support through Vite
-- **Main Process**: Automatic restart on changes
-- **Preload Scripts**: Auto-reload with main process
+- **Pages**: Full HMR support through Vite
+- **Rust Core**: Automatic rebuild and restart on changes
 
 ## 📝 Code Quality & Standards
 
 ### TypeScript Configuration
-- **Main Config**: [tsconfig.json](mdc:tsconfig.json)
-- **Web/Renderer**: [tsconfig.web.json](mdc:tsconfig.web.json)
-- **Node/Main**: [tsconfig.node.json](mdc:tsconfig.node.json)
+- **Config**: [tsconfig.json](mdc:tsconfig.json)
 
 ### Linting & Formatting
-- **ESLint Config**: [.eslintrc](mdc:.eslintrc)
+- **ESLint Config**: [eslint.config.js](mdc:eslint.config.js)
 - **Prettier Config**: [.prettierrc](mdc:.prettierrc)
-- **Auto-fix**: Run `pnpm lint` to fix issues automatically
+- **Auto-fix**: Run `pnpm lint:fix` to fix issues automatically
 
 ### Code Style Guidelines
 - Use TypeScript strict mode
 - Prefer functional components with hooks
-- Use path aliases (`@/app`, `@/lib`, `@/resources`)
+- Use path aliases (`@/app`, `@/lib`)
 - Follow Prettier formatting rules
 - Add proper type annotations
 
 ## 🏗️ Build Process
 
-### Electron Vite Configuration
-The build process is configured in [electron.vite.config.ts](mdc:electron.vite.config.ts):
+### Vite
+[vite.config.ts](mdc:vite.config.ts) builds two pages into `out/`:
+- **Main window**: `app/index.html`
+- **Settings window**: `app/settings.html`
+- **Target**: Safari 16, the WebKit of macOS 13
 
-#### Main Process Build
-- **Entry**: `lib/main/main.ts`
-- **Output**: `out/main/main.js`
-- **Plugins**: External dependencies plugin
+### Tauri
+[src-tauri/tauri.conf.json](mdc:src-tauri/tauri.conf.json) puts `out/` and the Rust core into `Signage.app`.
 
-#### Preload Build
-- **Entry**: `lib/preload/preload.ts`
-- **Output**: `out/preload/preload.js`
-- **Security**: Context isolation enabled
-
-#### Renderer Build
-- **Entry**: `app/index.html`
-- **Root**: `./app`
-- **Plugins**: React, TailwindCSS
-- **Features**: HMR, asset optimization
-
-### Electron Builder
-Packaging configuration in [electron-builder.yml](mdc:electron-builder.yml):
-- macOS-only builds (dmg format)
-- Code signing (configure for production)
-- Auto-updater support
-- Notarization support for distribution
+### Release Files
+[scripts/release-mac.mjs](mdc:scripts/release-mac.mjs) signs, notarizes and packs the app into `dist/`:
+- DMG for new installs
+- `.app.tar.gz` and `latest.json` for updates of Signage 2.x
+- ZIP and `latest-mac.yml` for updates of Signage 1.x
 
 ## 🔧 Development Tips
 
 ### Debugging
-- **Main Process**: Use VS Code debugger or `console.log`
-- **Renderer**: Chrome DevTools (Cmd+Option+I / Ctrl+Shift+I)
-- **Network**: Monitor IPC communication
+- **Rust Core**: `log::info!`; output goes to the terminal and `~/Library/Logs/com.laststance.signage/`
+- **Pages**: Web Inspector (Cmd+Option+I in development builds)
 
 ### Performance
 - **Bundle Analysis**: Use Vite's built-in analyzer
-- **Memory**: Monitor with Electron's task manager
-- **Startup**: Optimize preload scripts and main process
+- **Memory**: Activity Monitor, together with the `com.apple.WebKit` processes
 
 ### Testing
-- Set up Jest for unit testing
-- Use Playwright for E2E testing
-- Mock Electron APIs for renderer tests
+- **Pages**: Vitest and Testing Library, next to the component. `mockIPC` stands in for the Rust core
+- **Rust Core**: `#[cfg(test)]` modules
+- **Release Scripts**: `node --test` in `scripts/`
 
 ## 📦 Dependencies Management
 
 ### Production Dependencies
-- **Core**: Electron toolkit utilities
+- **Core**: `@tauri-apps/api`
 - **UI**: TailwindCSS, Lucide icons, CVA
 - **Utils**: clsx, tailwind-merge
 
 ### Development Dependencies
-- **Build**: Electron Vite, Electron Builder
+- **Build**: Vite, Tauri CLI
 - **React**: React 19, Vite React plugin
 - **Styling**: TailwindCSS v4, Framer Motion
 - **Quality**: ESLint, Prettier, TypeScript
 
 ### Updates
 - Use `pnpm update` to update dependencies
-- Check for Electron security updates regularly
+- Use `cargo update` in `src-tauri` for the Rust core
+- Check for Tauri security updates regularly
 - Test builds after major dependency updates

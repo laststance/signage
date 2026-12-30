@@ -1,44 +1,32 @@
-# Electron React App
+# Signage
 
 <br />
 <p align="center">
-    <img src="resources/build/icon.svg" width="64" />
+    <img src="src-tauri/icons/icon.png" width="96" />
 </p>
 
-A modern Electron application template with React, Vite, TypeScript, and TailwindCSS. This project provides a solid foundation for developing macOS desktop applications.
+A macOS screensaver app with an interactive WebGL fluid. Built with Tauri 2, React, Vite, TypeScript, and TailwindCSS.
 
-<br />
-
-<p align="center">
-    <img src="app/assets/era-preview.png" target="_blank" />
-</p>
-
-<p align="center">
-    <a href="https://imgur.com/B5pGkDk">Watch Video Preview</a>
-</p>
+**Download**: [website](https://signage-pi.vercel.app) or [GitHub Releases](https://github.com/laststance/signage/releases/latest). Needs macOS 13 or later.
 
 <br />
 
 ## Features
 
-- 🚀 Electron - Desktop application framework for macOS
-- ⚛️ React - Component-based UI library
-- 📦 TypeScript - Type-safe JavaScript
-- 🎨 TailwindCSS - Utility-first CSS framework
-- ⚡ Vite - Lightning-fast build tool
-- 🔥 Fast HMR - Hot Module Replacement
-- 🎨 Dark/Light Mode - Built-in theme switching
-- 🪟 Custom Window & Titlebar - Professional-looking window with custom titlebar & file menus.
-- 📐 Clean Project Structure - Separation of main and renderer processes
-- 🧩 Path Aliases – Keep your code organized.
-- 🛠️ Electron Builder - Configured for packaging applications
+- 🌊 Default Mode - The pointer moves the fluid
+- 🤖 Auto Mode - The fluid moves by itself
+- ⬛ Black Mirror Mode - A black screen
+- ⌨️ Global shortcut - Shows and hides Signage from any app
+- 🧭 Menu bar icon, hidden Dock icon and Start at Login, all optional
+- 🔄 Automatic updates from GitHub Releases
 
 <br />
 
 ## Prerequisites
 
-- Node.js (v18 or higher)
-- npm, yarn, pnpm, or bun
+- macOS with the Xcode Command Line Tools
+- [Rust](https://rustup.rs) (stable)
+- Node.js 26 and pnpm (versions in `package.json`)
 
 <br />
 
@@ -47,125 +35,70 @@ A modern Electron application template with React, Vite, TypeScript, and Tailwin
 Clone the repository and install dependencies:
 
 ```bash
-# Clone the repository
-git clone https://github.com/guasam/electron-react-app
-cd electron-react-app
-
-# Install dependencies
-npm install
-# or
-yarn
-# or
+git clone https://github.com/laststance/signage
+cd signage
 pnpm install
-# or
-bun install
 ```
 
 <br />
 
 ## Development
 
-Start the development server:
+Start the app with hot reload:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
 pnpm dev
-# or
-bun run dev
 ```
 
-This will start Electron with hot-reload enabled so you can see changes in real time.
+Vite reloads the pages. Tauri rebuilds and restarts the app when Rust code changes.
+
+Run the checks:
+
+```bash
+pnpm lint        # ESLint
+pnpm typecheck   # TypeScript
+pnpm test        # Page and release script tests
+pnpm lint:rust   # rustfmt and Clippy (run `pnpm build:web` once before)
+pnpm test:rust   # Rust tests
+```
 
 <br />
 
 ## Building for Production
 
-Build the application for macOS:
-
 ```bash
-# For macOS (Universal - x64 and arm64)
-npm run build:mac
+# Unsigned app for local use
+pnpm build:unpack
 
-# For macOS (Intel only)
-npm run build:mac:intel
-
-# For macOS (Apple Silicon only)
-npm run build:mac:apple
-
-# Unpacked build
-npm run build:unpack
+# Signed and notarized release files for Intel and Apple Silicon
+APPLE_KEYCHAIN_PROFILE=signage-notarize pnpm build:mac
 ```
 
-Distribution files will be located in the `dist` directory.
+`build:unpack` writes `src-tauri/target/release/bundle/macos/Signage.app`. `build:mac` writes to `dist`. See the release procedure in [CLAUDE.md](CLAUDE.md).
 
 <br />
 
-## IPC Communication
+## Commands and Events
 
-The app uses a secure IPC (Inter-Process Communication) system to communicate between the renderer and main processes:
+The pages talk to the Rust core through typed functions in `app/lib/desktop.ts`:
 
 ```ts
-// Renderer process (send message to main)
-window.api.send('channel-name', ...args)
+import { changeShortcut, subscribe } from '@/app/lib/desktop'
 
-// Renderer process (receive message from main)
-window.api.receive('channel-name', (data) => {
-  console.log(data)
-})
+// Call a command in src-tauri/src/commands.rs
+const isSaved = await changeShortcut('CommandOrControl+Shift+S')
 
-// Renderer process (invoke a method in main and get a response)
-const result = await window.api.invoke('channel-name', ...args)
+// Listen to an event from Rust. Returns a function that stops listening.
+useEffect(() => subscribe('visual-mode-changed', setVisualMode), [])
 ```
 
-<br />
-
-## Custom Window Components
-
-This template includes a custom window implementation with:
-
-- Custom titlebar with app icon
-- Window control buttons (minimize, maximize, close)
-- Menu system with keyboard shortcuts
-- Dark/light mode toggle
-- Native macOS window styling with hidden inset titlebar
+To add a command: write it in `src-tauri/src/commands.rs`, list it in `src-tauri/src/main.rs`, and add a function to `app/lib/desktop.ts`.
 
 <br />
 
-### Titlebar Menu Toggle
+## Titlebar Menu
 
-The titlebar menu can be toggled using:
-
-- **macOS**: Press the `Option (⌥)` key
-
-When you press the toggle key:
-
-- If the menu is hidden, it becomes visible
-- If the menu is already visible, it gets hidden
-- The menu only toggles if menu items are available
-
-<br />
-
-### Customizing Menu Items
-
-To add, remove or modify menu items, update the `lib/window/titlebarMenus.ts` file.
-
-<br />
-
-## Tailwind Styling
-
-The project supports **TailwindCSS** for styling:
-
-```ts
-// Example component with Tailwind classes
-const Button = () => (
-  <button className="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600">
-    Click me
-  </button>
-);
-```
+Press the `Option (⌥)` key to show or hide the menu in the titlebar. Its items are in `lib/window/titlebarMenus.ts`. The native menus are in `src-tauri/src/menu.rs`.
 
 <br />
 
@@ -179,32 +112,21 @@ Contributions are welcome! Feel free to submit a Pull Request.
 
 <!-- prettier-ignore-start -->
 ```markdown
-├── app/                        # Renderer process files
-│   ├── assets/                 # Static assets (images, fonts, etc)
+├── app/                        # Pages (React)
 │   ├── components/             # React components
-│   │   ├── App.tsx             # Application component
+│   ├── lib/desktop.ts          # Commands and events of the Rust core
 │   ├── styles/                 # CSS and Tailwind files
-│   │   ├── app.css             # App stylesheet
-│   │   └── tailwind.css        # Tailwind stylesheet
-│   ├── index.html              # Entry HTML file
-│   └── renderer.tsx            # Renderer process entry
-├── lib/                        # Shared library code
-│   ├── main/                   # Main process code
-│   │   ├── index.ts            # Main entry point for Electron
-│   │   └── ...                 # Other main process modules
-│   ├── preload/                # Preload scripts for IPC
-│   │   ├── index.ts            # Preload script entry
-│   │   └── api.ts              # Exposed API for renderer
-│   ├── welcome/                # Welcome kit components
-│   └── window/                 # Custom window implementation
-├── resources/                  # Build resources
-├── .eslintrc                   # ESLint configuration
-├── .prettierrc                 # Prettier format configuration
-├── electron-builder.yml        # Electron builder configuration
-├── electron.vite.config.ts     # Vite configuration for Electron
-├── package.json                # Project dependencies and scripts
-└── tsconfig.node.json          # Main process tsconfig
-└── tsconfig.web.json           # Renderer process tsconfig
-
+│   ├── index.html              # Main window
+│   └── settings.html           # Settings window
+├── lib/window/                 # Titlebar
+├── src-tauri/                  # Rust core
+│   ├── src/                    # Windows, menus, shortcut, settings, updates
+│   ├── bundle-files/           # Extra files inside Signage.app
+│   ├── capabilities/           # What the pages may call
+│   ├── icons/                  # App icon
+│   └── tauri.conf.json         # Tauri configuration
+├── scripts/                    # Release build
+├── landing/                    # Website (Next.js)
+└── vite.config.ts              # Vite and Vitest configuration
 ```
 <!-- prettier-ignore-end -->

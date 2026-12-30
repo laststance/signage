@@ -11,6 +11,13 @@ import { Download, RefreshCw, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import {
+  checkForUpdates,
+  installUpdate,
+  subscribe,
+  type UpdateInfo,
+  type UpdateProgress,
+} from '@/app/lib/desktop'
 import { cn } from '@/app/lib/utils'
 
 import { Button } from './button'
@@ -18,21 +25,6 @@ import { Button } from './button'
 /** Update state types */
 type UpdateState =
   'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error'
-
-/** Update info from main process */
-interface UpdateInfo {
-  version: string
-  releaseDate?: string
-  releaseNotes?: string | null
-}
-
-/** Download progress from main process */
-interface UpdateProgress {
-  percent: number
-  bytesPerSecond: number
-  transferred: number
-  total: number
-}
 
 /** Props for UpdateBanner component */
 interface UpdateBannerProps {
@@ -105,54 +97,41 @@ export function UpdateBanner({ demoState }: UpdateBannerProps) {
   }, [demoState])
 
   useEffect(() => {
-    // Skip IPC setup in demo mode or when window.api is not available
-    if (
-      demoState !== undefined ||
-      typeof window === 'undefined' ||
-      !window.api?.update
-    ) {
-      return
-    }
+    // Demo mode shows fixed data and must not react to real updates.
+    if (demoState !== undefined) return
 
-    const api = window.api
+    const stopListening = [
+      subscribe('update-checking', () => {
+        setState('checking')
+        setIsDismissed(false)
+      }),
+      subscribe('update-available', (info) => {
+        setState('available')
+        setUpdateInfo(info)
+        setIsDismissed(false)
+      }),
+      subscribe('update-not-available', () => {
+        setState('idle')
+      }),
+      subscribe('update-progress', (prog) => {
+        setState('downloading')
+        setProgress(prog)
+      }),
+      subscribe('update-downloaded', (info) => {
+        setState('ready')
+        setUpdateInfo(info)
+        setProgress(null)
+        setIsDismissed(false)
+      }),
+      subscribe('update-error', (message) => {
+        setState('error')
+        setErrorMessage(message)
+        setProgress(null)
+      }),
+    ]
 
-    // Register event listeners
-    api.update.onChecking(() => {
-      setState('checking')
-      setIsDismissed(false)
-    })
-
-    api.update.onUpdateAvailable((info) => {
-      setState('available')
-      setUpdateInfo(info)
-      setIsDismissed(false)
-    })
-
-    api.update.onUpdateNotAvailable(() => {
-      setState('idle')
-    })
-
-    api.update.onProgress((prog) => {
-      setState('downloading')
-      setProgress(prog)
-    })
-
-    api.update.onUpdateDownloaded((info) => {
-      setState('ready')
-      setUpdateInfo(info)
-      setProgress(null)
-      setIsDismissed(false)
-    })
-
-    api.update.onError((message) => {
-      setState('error')
-      setErrorMessage(message)
-      setProgress(null)
-    })
-
-    // Cleanup listeners on unmount
     return (): void => {
-      api.update.removeAllListeners()
+      stopListening.forEach((stop) => stop())
     }
   }, [demoState])
 
@@ -165,7 +144,7 @@ export function UpdateBanner({ demoState }: UpdateBannerProps) {
       setIsDismissed(true)
       return
     }
-    window.api.update.quitAndInstall()
+    installUpdate().catch(console.error)
   }
 
   /**
@@ -177,7 +156,7 @@ export function UpdateBanner({ demoState }: UpdateBannerProps) {
       setIsDismissed(true)
       return
     }
-    window.api.update.checkForUpdates()
+    checkForUpdates().catch(console.error)
   }
 
   /**
@@ -197,7 +176,7 @@ export function UpdateBanner({ demoState }: UpdateBannerProps) {
 
   /**
    * Renders the banner content.
-   * Uses Portal to escape overflow-hidden containers in Electron.
+   * Uses Portal to escape overflow-hidden containers.
    */
   const bannerContent = (
     <AnimatePresence>
@@ -323,7 +302,7 @@ export function UpdateBanner({ demoState }: UpdateBannerProps) {
                   // Size: compact height for desktop (32px)
                   'h-8 min-w-[64px] px-3',
                   // Colors: subtle outline style
-                  'border-zinc-600 text-zinc-200',
+                  'bg-transparent border-zinc-600 text-zinc-200',
                   'hover:bg-zinc-800 hover:border-zinc-500',
                   'active:bg-zinc-700',
                   'text-sm',
@@ -368,6 +347,6 @@ export function UpdateBanner({ demoState }: UpdateBannerProps) {
   )
 
   // Use Portal to render at document.body level
-  // This ensures fixed positioning works correctly in Electron's renderer
+  // This ensures fixed positioning works correctly
   return createPortal(bannerContent, document.body)
 }

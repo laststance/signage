@@ -1,7 +1,7 @@
 /**
  * ShortcutInput Component
  * A keyboard shortcut capture input that records key combinations
- * and converts them to Electron accelerator format.
+ * and converts them to an accelerator string.
  */
 import { useState, useCallback, useRef, useEffect } from 'react'
 
@@ -17,7 +17,7 @@ interface ShortcutInputProps {
 }
 
 /**
- * Maps browser key names to Electron accelerator format
+ * Maps browser key names to accelerator key names
  */
 function keyToAccelerator(key: string): string {
   const keyMap: Record<string, string> = {
@@ -48,7 +48,10 @@ export function formatAcceleratorDisplay(accelerator: string): string {
 }
 
 /**
- * Converts a keyboard event to Electron accelerator format
+ * Converts a keyboard event to an accelerator string, such as
+ * `CommandOrControl+Shift+S`. `src-tauri/src/shortcuts.rs` parses it.
+ *
+ * @returns `null` when the pressed keys cannot be a shortcut
  */
 function eventToAccelerator(e: KeyboardEvent): string | null {
   const modifiers: string[] = []
@@ -91,13 +94,10 @@ function eventToAccelerator(e: KeyboardEvent): string | null {
     return null
   }
 
-  // Convert key to accelerator format
-  key = keyToAccelerator(key)
-
-  // Handle single character keys (letters and numbers)
-  if (key.length === 1) {
-    key = key.toUpperCase()
-  }
+  // Option and Shift change `key`: Option+S gives "ß" and Shift+1 gives "!".
+  // `code` names the key itself.
+  const letterOrDigit = /^(?:Key|Digit)(.)$/.exec(e.code)?.[1]
+  key = letterOrDigit ?? keyToAccelerator(key)
 
   return [...modifiers, key].join('+')
 }

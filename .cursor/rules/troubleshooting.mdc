@@ -5,7 +5,7 @@ alwaysApply: true
 ---
 # Troubleshooting Guide
 
-Common issues and solutions for the Electron React signage application.
+Common issues and solutions for the Signage app.
 
 ## 🚨 Common Development Issues
 
@@ -15,7 +15,7 @@ Common issues and solutions for the Electron React signage application.
 ```bash
 # Problem: Wrong Node.js version
 # Solution: Use Volta (configured in package.json)
-volta install node@22.16.0
+volta install node@26.12.1
 ```
 
 #### Dependencies Issues
@@ -31,29 +31,26 @@ pnpm audit
 pnpm update
 ```
 
-### Electron Issues
+### Tauri Issues
 
 #### App Won't Start
-1. **Check Main Process**: Verify [lib/main/main.ts](mdc:lib/main/main.ts) has no syntax errors
-2. **Preload Script**: Ensure [lib/preload/preload.ts](mdc:lib/preload/preload.ts) is properly built
-3. **Permissions**: Check file permissions on macOS
+1. **Rust Core**: Read the error in the terminal or in `~/Library/Logs/com.laststance.signage/`
+2. **Settings**: Check `~/Library/Application Support/com.laststance.signage/settings.json`
+3. **Port 1420**: `pnpm dev` stops when another process uses it
 
-#### IPC Communication Failing
-```typescript
-// Problem: window.api is undefined
-// Solution: Check preload script is loaded
-// In main process:
-webPreferences: {
-  preload: path.join(__dirname, '../preload/preload.js'),
-  contextIsolation: true,
-  nodeIntegration: false
-}
+#### A Command Fails
 ```
+Command change_shortcut not found
+```
+List the command in `generate_handler!` in [src-tauri/src/main.rs](mdc:src-tauri/src/main.rs). For a Tauri API, add its permission to [src-tauri/capabilities/default.json](mdc:src-tauri/capabilities/default.json).
+
+#### Clippy or Tests Cannot Find `out`
+The Rust build embeds the pages. Run `pnpm build:web` once.
 
 ### React/Renderer Issues
 
 #### Hot Reload Not Working
-1. **Port Conflicts**: Check if port 3000 is available
+1. **Port Conflicts**: Check if port 1420 is available
 2. **File Watching**: Ensure file watcher permissions
 3. **Cache Issues**: Clear Vite cache: `rm -rf node_modules/.vite`
 
@@ -70,74 +67,38 @@ import './styles/tailwind.css'
 
 ## 🔧 Build & Packaging Issues
 
-### Electron Builder Failures
+### Release Build Failures
 
-#### Code Signing Issues (macOS)
-```bash
-# Problem: Code signing failed
-# Solution: Configure signing in electron-builder.yml
-# For development: Set CSC_IDENTITY_AUTO_DISCOVERY=false
-export CSC_IDENTITY_AUTO_DISCOVERY=false
-pnpm build:mac
-```
+`pnpm build:mac` checks these first and names the missing one:
+- `APPLE_KEYCHAIN_PROFILE`, a notarytool profile
+- One "Developer ID Application" identity in the keychain
+- `~/.tauri/signage.key` and its password in the login keychain
+- A clean working tree
 
-#### Windows Build on macOS
-```bash
-# Problem: Windows build failing on macOS
-# Solution: Install wine for cross-platform building
-brew install wine
-```
+Without them, `pnpm build:unpack` builds an unsigned app.
 
 ### Performance Issues
 
 #### Slow Startup
-1. **Main Process**: Minimize work in main process initialization
-2. **Preload Scripts**: Keep preload scripts lightweight
-3. **Renderer**: Use code splitting and lazy loading
-4. **Assets**: Optimize images and fonts
+1. **Rust Core**: Minimize work in `setup`
+2. **Pages**: Use code splitting and lazy loading
+3. **Assets**: Optimize images and fonts
 
 #### Memory Leaks
 1. **Event Listeners**: Remove listeners in cleanup
-2. **IPC Channels**: Avoid creating too many IPC channels
+2. **Events**: Return the result of `subscribe` from `useEffect`
 3. **React**: Use proper useEffect cleanup
 
 ## 🐛 Debugging Strategies
 
-### Main Process Debugging
-```javascript
-// Add to main process for debugging
-console.log('Main process debugging:', process.type)
-
-// Use VS Code debugger
-// Add to launch.json:
-{
-  "type": "node",
-  "request": "launch",
-  "name": "Electron: Main",
-  "program": "${workspaceFolder}/out/main/main.js"
-}
+### Rust Core Debugging
+```rust
+log::info!("Dock icon hidden: {hidden}");
 ```
+The output goes to the terminal and to `~/Library/Logs/com.laststance.signage/`.
 
-### Renderer Process Debugging
-```javascript
-// Access DevTools
-// In development: Cmd+Option+I (macOS)
-
-// Check if APIs are available
-console.log('Window API available:', !!window.api)
-```
-
-### IPC Debugging
-```javascript
-// In preload script
-contextBridge.exposeInMainWorld('api', {
-  debug: () => console.log('IPC bridge active'),
-  // ... other APIs
-})
-
-// In renderer
-window.api.debug() // Should log message
-```
+### Page Debugging
+Development builds open the Web Inspector with Cmd+Option+I.
 
 ## 🛠️ Development Environment
 
@@ -166,17 +127,17 @@ chmod +x node_modules/.bin/*
 - **Notarization**: Required for distribution outside App Store
 - **Gatekeeper**: May prevent unsigned apps from running
 - **File Permissions**: Check read/write permissions
-- **Code Signing**: Configure CSC_LINK and CSC_KEY_PASSWORD for production
+- **Code Signing**: `pnpm build:mac` uses the "Developer ID Application" identity in the keychain
 
 ## 🔍 Log Analysis
 
 ### Finding Logs
 ```bash
-# Electron main process logs
-# Check console output in terminal
+# Rust core
+open ~/Library/Logs/com.laststance.signage
 
-# Renderer process logs
-# Open DevTools and check Console tab
+# Pages
+# Open the Web Inspector and check the Console tab
 
 # System logs
 # macOS: Console.app

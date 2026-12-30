@@ -1,10 +1,11 @@
 //! The settings, stored as one JSON file in the app data directory.
 
 use std::{
-    fs,
+    fs::{self, File},
     io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde::Serialize;
@@ -86,14 +87,21 @@ impl SettingsStore {
     /// * `v1_path` - File Signage 1.x wrote. It is only ever read, so a
     ///   user who goes back to 1.x still finds their settings.
     pub fn open(path: PathBuf, v1_path: &Path) -> Self {
+        let mut store = Self {
+            path,
+            current: Settings::default(),
+            is_unread: false,
+        };
+
         // The new file wins as soon as it exists.
-        let mut loaded = read(&path);
+        let mut loaded = read(&store.path);
         if let Err(error) = &loaded {
             if error.kind() == ErrorKind::InvalidData {
-                // The next save writes a new file, so keep what the user had.
                 log::warn!("The settings file is broken: {error}");
-                if let Err(error) = fs::rename(&path, path.with_extension("json.broken")) {
+                if let Err(error) = store.set_broken_file_aside() {
                     log::warn!("Failed to keep the broken settings: {error}");
+                    store.is_unread = true;
+                    return store;
                 }
                 loaded = Err(ErrorKind::NotFound.into());
             }
@@ -103,18 +111,13 @@ impl SettingsStore {
             loaded = read(v1_path);
         }
 
-        let mut store = Self {
-            path,
-            current: Settings::default(),
-            is_unread: false,
-        };
         match loaded {
             Ok(settings) => {
                 store.current = settings;
                 // Write the import at once, so later 1.x changes cannot replace it.
                 if is_import {
                     log::info!("Imported the settings of Signage 1.x");
-                    if let Err(error) = store.save() {
+                    if let Err(error) = store.write(&store.current) {
                         log::error!("Failed to save the imported settings: {error}");
                     }
                 }
@@ -135,22 +138,50 @@ impl SettingsStore {
         &self.current
     }
 
-    /// Applies `change` and saves the result.
+    /// Applies `change` to the saved settings and to the ones in memory.
+    ///
+    /// Another copy of Signage may have saved something else since the launch.
+    /// Its change stays in the file. This copy goes on with its own values, since
+    /// its shortcut and icons still follow them.
     ///
     /// # Errors
     ///
-    /// Returns the file error. Memory and disk then both keep the old values.
-    pub fn update(&mut self, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
+    /// Returns the file error. Memory and file then both keep the old values.
+    pub fn update(&mut self, change: impl Fn(&mut Settings)) -> io::Result<()> {
         if self.is_unread {
             return Err(io::Error::other("the saved settings could not be read"));
         }
-        // Another copy of Signage may have saved since the last read.
-        if let Ok(saved) = read(&self.path) {
-            self.current = saved;
-        }
-        let previous = self.current.clone();
+        let _lock = self.lock()?;
+        let mut saved = match read(&self.path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => self.current.clone(),
+            saved => saved?,
+        };
+        change(&mut saved);
+        self.write(&saved)?;
         change(&mut self.current);
-        self.save().inspect_err(|_| self.current = previous)
+        Ok(())
+    }
+
+    /// Makes other copies of Signage wait until the returned file is dropped.
+    fn lock(&self) -> io::Result<File> {
+        self.create_directory()?;
+        let lock = File::create(self.path.with_extension("lock"))?;
+        lock.lock()?;
+        Ok(lock)
+    }
+
+    fn create_directory(&self) -> io::Result<()> {
+        self.path.parent().map_or(Ok(()), fs::create_dir_all)
+    }
+
+    /// Renames a file that is not JSON, so the next save does not replace it.
+    fn set_broken_file_aside(&self) -> io::Result<()> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        // The time keeps an earlier broken file.
+        let aside = format!("{}.broken.json", now.as_millis());
+        fs::rename(&self.path, self.path.with_extension(aside))
     }
 
     /// Has one name per process, so two copies never write into the same file.
@@ -160,12 +191,10 @@ impl SettingsStore {
     }
 
     /// Writes a temporary file first, so a crash never leaves half a file.
-    fn save(&self) -> io::Result<()> {
-        if let Some(directory) = self.path.parent() {
-            fs::create_dir_all(directory)?;
-        }
+    fn write(&self, settings: &Settings) -> io::Result<()> {
+        self.create_directory()?;
         let temporary = self.temporary_path();
-        fs::write(&temporary, serde_json::to_string_pretty(&self.current)?)?;
+        fs::write(&temporary, serde_json::to_string_pretty(settings)?)?;
         fs::rename(&temporary, &self.path)
     }
 }
@@ -325,47 +354,103 @@ mod tests {
         assert!(!store.get().start_at_login);
     }
 
-    #[test]
-    fn a_broken_file_is_kept_when_new_settings_are_saved() {
-        // Arrange
-        let directory = TempDir::new().unwrap();
-        let (path, v1_path) = paths(&directory);
-        write(&path, r#"{"toggleShortcut":"F6""#);
-
-        // Act
-        let mut store = SettingsStore::open(path.clone(), &v1_path);
-        store
-            .update(|settings| settings.hide_app_icon = true)
-            .unwrap();
-
-        // Assert
-        let aside = path.with_extension("json.broken");
-        assert_eq!(
-            fs::read_to_string(aside).unwrap(),
-            r#"{"toggleShortcut":"F6""#
-        );
+    /// Reads every file that was set aside, oldest first.
+    fn broken_files(path: &Path) -> Vec<String> {
+        let mut files: Vec<PathBuf> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.to_string_lossy().ends_with(".broken.json"))
+            .collect();
+        files.sort();
+        files
+            .iter()
+            .map(|path| fs::read_to_string(path).unwrap())
+            .collect()
     }
 
     #[test]
-    fn two_running_copies_do_not_undo_each_others_settings() {
+    fn every_broken_file_is_kept_when_new_settings_are_saved() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+
+        // Act
+        for text in ["first {", "second {"] {
+            write(&path, text);
+            SettingsStore::open(path.clone(), &v1_path)
+                .update(|settings| settings.hide_app_icon = true)
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        // Assert
+        assert_eq!(broken_files(&path), ["first {", "second {"]);
+    }
+
+    #[test]
+    fn a_file_that_breaks_while_signage_runs_is_not_overwritten() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        let mut store = SettingsStore::open(path.clone(), &v1_path);
+        write(&path, "edited by hand {");
+
+        // Act
+        let result = store.update(|settings| settings.hide_app_icon = true);
+
+        // Assert
+        assert!(result.is_err());
+        assert!(!store.get().hide_app_icon);
+        assert_eq!(fs::read_to_string(path).unwrap(), "edited by hand {");
+    }
+
+    #[test]
+    fn two_running_copies_keep_each_others_settings() {
+        // Arrange: many copies save at the same moment.
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        let stores: Vec<_> = (0..16)
+            .map(|_| SettingsStore::open(path.clone(), &v1_path))
+            .collect();
+
+        // Act
+        std::thread::scope(|scope| {
+            for (index, mut store) in stores.into_iter().enumerate() {
+                scope.spawn(move || {
+                    store
+                        .update(|settings| {
+                            settings.unknown.insert(index.to_string(), true.into());
+                        })
+                        .unwrap();
+                });
+            }
+        });
+
+        // Assert
+        assert_eq!(read(&path).unwrap().unknown.len(), 16);
+    }
+
+    #[test]
+    fn a_change_in_another_copy_does_not_change_this_ones_shortcut() {
         // Arrange
         let directory = TempDir::new().unwrap();
         let (path, v1_path) = paths(&directory);
         let mut first = SettingsStore::open(path.clone(), &v1_path);
         let mut second = SettingsStore::open(path.clone(), &v1_path);
-
-        // Act
         first
             .update(|settings| settings.toggle_shortcut = "F6".to_owned())
             .unwrap();
+
+        // Act
         second
             .update(|settings| settings.hide_app_icon = true)
             .unwrap();
 
         // Assert
-        let saved = SettingsStore::open(path, &v1_path);
-        assert_eq!(saved.get().toggle_shortcut, "F6");
-        assert!(saved.get().hide_app_icon);
+        assert_eq!(second.get().toggle_shortcut, "CommandOrControl+Shift+S");
+        let saved = read(&path).unwrap();
+        assert_eq!(saved.toggle_shortcut, "F6");
+        assert!(saved.hide_app_icon);
     }
 
     #[test]

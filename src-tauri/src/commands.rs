@@ -12,7 +12,7 @@ use crate::{
 
 type CommandResult = Result<(), String>;
 
-fn save(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> CommandResult {
+fn save(app: &AppHandle, change: impl Fn(&mut Settings)) -> CommandResult {
     with_store(app, |store| store.update(change))
         .map_err(|error| format!("Failed to save settings: {error}"))
 }
@@ -33,8 +33,9 @@ pub fn get_settings(app: AppHandle) -> Settings {
 pub fn set_show_in_menu_bar(app: AppHandle, show: bool) -> CommandResult {
     tray::set_visible(&app, show)?;
     save(&app, |settings| settings.show_in_menu_bar = show).inspect_err(|_| {
-        // Not saved, so the icon must match the switch, which goes back too.
-        if let Err(error) = tray::set_visible(&app, !show) {
+        // Not saved, so the icon goes back to the saved setting, like the switch.
+        let saved = with_store(&app, |store| store.get().show_in_menu_bar);
+        if let Err(error) = tray::set_visible(&app, saved) {
             log::error!("Failed to restore the menu bar icon: {error}");
         }
     })

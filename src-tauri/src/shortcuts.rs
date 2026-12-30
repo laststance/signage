@@ -157,7 +157,7 @@ pub fn change(app: &AppHandle, accelerator: &str) -> bool {
     }
 
     let saved = with_store(app, |store| {
-        store.update(|settings| settings.toggle_shortcut = accelerator.to_owned())
+        store.update(|settings| accelerator.clone_into(&mut settings.toggle_shortcut))
     });
     if let Err(error) = saved {
         log::error!("Failed to save the shortcut: {error}");

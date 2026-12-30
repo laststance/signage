@@ -20,6 +20,7 @@ use tauri_plugin_log::{Target, TargetKind};
 use settings::SettingsStore;
 
 fn main() {
+    app_bundle::remember();
     tauri::Builder::default()
         .plugin(
             tauri_plugin_log::Builder::new()

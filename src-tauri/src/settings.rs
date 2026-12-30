@@ -93,6 +93,11 @@ impl SettingsStore {
             is_unread: false,
         };
 
+        // Another copy may import or save at this moment.
+        let _lock = store
+            .lock()
+            .inspect_err(|error| log::warn!("Failed to lock the settings: {error}"));
+
         // The new file wins as soon as it exists.
         let mut loaded = read(&store.path);
         if let Err(error) = &loaded {
@@ -165,7 +170,12 @@ impl SettingsStore {
     /// Makes other copies of Signage wait until the returned file is dropped.
     fn lock(&self) -> io::Result<File> {
         self.create_directory()?;
-        let lock = File::create(self.path.with_extension("lock"))?;
+        // No truncation, because the name may be a link to another file.
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.path.with_extension("lock"))?;
         lock.lock()?;
         Ok(lock)
     }
@@ -180,7 +190,7 @@ impl SettingsStore {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         // The time keeps an earlier broken file.
-        let aside = format!("{}.broken.json", now.as_millis());
+        let aside = format!("{}.broken.json", now.as_nanos());
         fs::rename(&self.path, self.path.with_extension(aside))
     }
 
@@ -380,7 +390,6 @@ mod tests {
             SettingsStore::open(path.clone(), &v1_path)
                 .update(|settings| settings.hide_app_icon = true)
                 .unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(2));
         }
 
         // Assert
@@ -428,6 +437,52 @@ mod tests {
 
         // Assert
         assert_eq!(read(&path).unwrap().unknown.len(), 16);
+    }
+
+    #[test]
+    fn a_slow_import_does_not_undo_what_another_copy_saved() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        write(&v1_path, r#"{"toggleShortcut":"F6"}"#);
+
+        // Act: every copy imports and then saves its own key.
+        std::thread::scope(|scope| {
+            for index in 0..16 {
+                let (path, v1_path) = (path.clone(), &v1_path);
+                scope.spawn(move || {
+                    SettingsStore::open(path, v1_path)
+                        .update(|settings| {
+                            settings.unknown.insert(index.to_string(), true.into());
+                        })
+                        .unwrap();
+                });
+            }
+        });
+
+        // Assert
+        let saved = read(&path).unwrap();
+        assert_eq!(saved.toggle_shortcut, "F6");
+        assert_eq!(saved.unknown.len(), 16);
+    }
+
+    #[test]
+    fn a_link_in_place_of_the_lock_file_keeps_its_target() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        let target = directory.path().join("notes.txt");
+        fs::write(&target, "keep me").unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, path.with_extension("lock")).unwrap();
+
+        // Act
+        SettingsStore::open(path, &v1_path)
+            .update(|settings| settings.hide_app_icon = true)
+            .unwrap();
+
+        // Assert
+        assert_eq!(fs::read_to_string(target).unwrap(), "keep me");
     }
 
     #[test]

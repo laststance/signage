@@ -253,7 +253,9 @@ fn install_ready(app: &AppHandle) -> bool {
     };
     // The installer replaces whatever is at the path Signage started from.
     if !app_bundle::is_unchanged() {
-        log::warn!("Signage was moved or replaced while it ran, so nothing installs");
+        let message = "Signage was moved or replaced. Quit it and open it again.";
+        log::warn!("{message}");
+        send(app, "update-error", message);
         return false;
     }
     log::info!("Installing {}", download.update.version);

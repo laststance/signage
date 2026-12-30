@@ -1,11 +1,12 @@
 //! The settings, stored as one JSON file in the app data directory.
 
 use std::{
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Serialize;
@@ -13,6 +14,9 @@ use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager};
 
 use crate::shortcuts::DEFAULT_TOGGLE_SHORTCUT;
+
+/// Saving takes about a millisecond, so a longer wait means that a copy hangs.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// What the Settings window edits.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -75,9 +79,9 @@ impl Settings {
 pub struct SettingsStore {
     path: PathBuf,
     current: Settings,
-    /// A file exists that could not be read. Saving would destroy it, so nothing
-    /// changes until the next launch reads it again.
-    is_unread: bool,
+    /// A file exists that could not be read or locked. Saving could destroy it, so
+    /// nothing changes until the next launch reads it again.
+    is_read_only: bool,
 }
 
 impl SettingsStore {
@@ -90,13 +94,22 @@ impl SettingsStore {
         let mut store = Self {
             path,
             current: Settings::default(),
-            is_unread: false,
+            is_read_only: false,
         };
 
         // Another copy may import or save at this moment.
-        let _lock = store
-            .lock()
-            .inspect_err(|error| log::warn!("Failed to lock the settings: {error}"));
+        let _lock = match store.lock() {
+            Ok(lock) => lock,
+            Err(error) => {
+                log::warn!("Failed to lock the settings: {error}");
+                // Reading is safe without the lock. Importing and saving are not.
+                store.current = read(&store.path)
+                    .or_else(|_| read(v1_path))
+                    .unwrap_or_default();
+                store.is_read_only = true;
+                return store;
+            }
+        };
 
         // The new file wins as soon as it exists.
         let mut loaded = read(&store.path);
@@ -105,7 +118,7 @@ impl SettingsStore {
                 log::warn!("The settings file is broken: {error}");
                 if let Err(error) = store.set_broken_file_aside() {
                     log::warn!("Failed to keep the broken settings: {error}");
-                    store.is_unread = true;
+                    store.is_read_only = true;
                     return store;
                 }
                 loaded = Err(ErrorKind::NotFound.into());
@@ -132,7 +145,7 @@ impl SettingsStore {
             Err(error) => {
                 log::warn!("Using default settings: {error}");
                 // This error may pass, so the file must stay as it is.
-                store.is_unread = true;
+                store.is_read_only = true;
             }
         }
         store
@@ -153,8 +166,10 @@ impl SettingsStore {
     ///
     /// Returns the file error. Memory and file then both keep the old values.
     pub fn update(&mut self, change: impl Fn(&mut Settings)) -> io::Result<()> {
-        if self.is_unread {
-            return Err(io::Error::other("the saved settings could not be read"));
+        if self.is_read_only {
+            return Err(io::Error::other(
+                "the settings could not be read or locked at launch",
+            ));
         }
         let _lock = self.lock()?;
         let mut saved = match read(&self.path) {
@@ -168,16 +183,30 @@ impl SettingsStore {
     }
 
     /// Makes other copies of Signage wait until the returned file is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Gives up after [`LOCK_TIMEOUT`], so a copy that hangs cannot stop this one.
     fn lock(&self) -> io::Result<File> {
         self.create_directory()?;
         // No truncation, because the name may be a link to another file.
         let lock = File::options()
             .create(true)
             .truncate(false)
+            .read(true)
             .write(true)
             .open(self.path.with_extension("lock"))?;
-        lock.lock()?;
-        Ok(lock)
+        let deadline = Instant::now() + LOCK_TIMEOUT;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(TryLockError::WouldBlock) => return Err(ErrorKind::TimedOut.into()),
+                Err(TryLockError::Error(error)) => return Err(error),
+            }
+        }
     }
 
     fn create_directory(&self) -> io::Result<()> {
@@ -464,6 +493,26 @@ mod tests {
         let saved = read(&path).unwrap();
         assert_eq!(saved.toggle_shortcut, "F6");
         assert_eq!(saved.unknown.len(), 16);
+    }
+
+    #[test]
+    fn a_copy_that_hangs_does_not_stop_the_launch() {
+        // Arrange: another copy holds the lock and never lets go.
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        write(&v1_path, r#"{"toggleShortcut":"F6"}"#);
+        let hanging = SettingsStore::open(path.clone(), Path::new("none")).lock();
+        assert!(hanging.is_ok());
+
+        // Act
+        let mut store = SettingsStore::open(path.clone(), &v1_path);
+
+        // Assert: it starts with the right values and writes nothing.
+        assert_eq!(store.get().toggle_shortcut, "F6");
+        assert!(!path.exists());
+        assert!(store
+            .update(|settings| settings.hide_app_icon = true)
+            .is_err());
     }
 
     #[test]

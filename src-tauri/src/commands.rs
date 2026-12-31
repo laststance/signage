@@ -3,10 +3,12 @@
 use tauri::{AppHandle, WebviewWindow};
 
 use crate::{
-    login_item, menu,
+    login_item, mental_reset, menu,
     settings::{with_store, Settings},
     shortcuts, tray, updater, visual_mode,
     visual_mode::VisualMode,
+    window_frames,
+    window_frames::Frame,
     windows,
 };
 
@@ -83,6 +85,30 @@ pub fn reset_shortcut(app: AppHandle) -> bool {
 #[tauri::command]
 pub fn get_visual_mode(app: AppHandle) -> VisualMode {
     visual_mode::current(&app)
+}
+
+/// Tells the canvas when Mental Reset Mode started, in milliseconds since 1970.
+///
+/// The canvas asks each time it mounts, also after a reload. Returns `None`
+/// (`null` in the page) while the start screen waits for a press.
+#[tauri::command]
+pub fn get_mental_reset_start(app: AppHandle) -> Option<u64> {
+    mental_reset::start_ms(&app)
+}
+
+/// Handles a press on the circle of the start screen. Returns the same as
+/// [`get_mental_reset_start`].
+#[tauri::command]
+pub fn begin_mental_reset(app: AppHandle) -> Option<u64> {
+    mental_reset::begin(&app)
+}
+
+/// Tells the canvas where the windows behind Signage are, from front to back.
+///
+/// The canvas asks near the end of Mental Reset Mode. The list is never empty.
+#[tauri::command]
+pub fn get_window_frames(window: WebviewWindow) -> Result<Vec<Frame>, String> {
+    window_frames::current(&window)
 }
 
 /// Runs an item of the HTML titlebar menu on the window that shows it.

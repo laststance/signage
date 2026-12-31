@@ -5,8 +5,8 @@ import { getVisualMode, subscribe, type VisualMode } from '@/app/lib/desktop'
 /**
  * Follows the mode the user picks in the app menu or the menu bar menu.
  *
- * Used by `SplashCursor`. The Rust core keeps the mode, so a reload of the page
- * asks for it first.
+ * Used by `App` and `SplashCursor`. The Rust core keeps the mode, so a reload
+ * of the page asks for it first.
  *
  * @returns The current mode. `default` until the Rust core answers.
  */

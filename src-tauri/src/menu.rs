@@ -11,7 +11,9 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{shortcuts, tray, updater, visual_mode, visual_mode::VisualMode, windows};
+use crate::{
+    mental_reset, shortcuts, tray, updater, visual_mode, visual_mode::VisualMode, windows,
+};
 
 /// Everything a menu item can do.
 ///
@@ -25,6 +27,7 @@ pub enum Action {
     OpenSettings,
     DefaultMode,
     BlackMirrorMode,
+    MentalResetMode,
     Reload,
     ForceReload,
     ToggleDevTools,
@@ -57,6 +60,7 @@ impl Action {
         match mode {
             VisualMode::Default => Self::DefaultMode,
             VisualMode::BlackMirror => Self::BlackMirrorMode,
+            VisualMode::MentalReset => Self::MentalResetMode,
         }
     }
 }
@@ -274,9 +278,21 @@ pub fn run(app: &AppHandle, action: Action, window: Option<WebviewWindow>) {
 
     match action {
         Action::ToggleSignage => windows::toggle_main(app),
-        Action::OpenSettings => windows::open_settings(app),
-        Action::DefaultMode => visual_mode::set(app, VisualMode::Default),
-        Action::BlackMirrorMode => visual_mode::set(app, VisualMode::BlackMirror),
+        // Mental Reset Mode covers the screen, so it ends before another window
+        // or mode shows.
+        Action::OpenSettings => {
+            mental_reset::stop(app);
+            windows::open_settings(app);
+        }
+        Action::DefaultMode => {
+            mental_reset::stop(app);
+            visual_mode::set(app, VisualMode::Default);
+        }
+        Action::BlackMirrorMode => {
+            mental_reset::stop(app);
+            visual_mode::set(app, VisualMode::BlackMirror);
+        }
+        Action::MentalResetMode => mental_reset::start(app),
         Action::CheckForUpdates => updater::check_in_background(app),
         Action::OpenWebsite => {
             if let Err(error) = app.opener().open_url("https://laststance.io", None::<&str>) {
@@ -326,7 +342,20 @@ fn zoom(window: &WebviewWindow, change: impl FnOnce(f64) -> f64) -> tauri::Resul
     let level = levels.entry(window.label().to_owned()).or_default();
     // Chromium stopped at 25 % and 500 %, which are about these two levels.
     *level = change(*level).clamp(-7.5, 8.5);
-    window.set_zoom(1.2_f64.powf(*level))
+    window.set_zoom(factor(*level))
+}
+
+/// Returns how many points one page pixel of `window` has.
+///
+/// Called by `window_frames.rs`, because macOS counts in points.
+pub fn zoom_factor(window: &WebviewWindow) -> f64 {
+    let levels = window.state::<ZoomLevels>();
+    let levels = levels.0.lock().unwrap();
+    factor(levels.get(window.label()).copied().unwrap_or_default())
+}
+
+fn factor(level: f64) -> f64 {
+    1.2_f64.powf(level)
 }
 
 /// Forgets the zoom of a closed window, since the next one starts at 100 %.
@@ -348,6 +377,7 @@ mod tests {
             (Action::ToggleSignage, "toggle-signage"),
             (Action::OpenSettings, "open-settings"),
             (Action::BlackMirrorMode, "black-mirror-mode"),
+            (Action::MentalResetMode, "mental-reset-mode"),
             (Action::ForceReload, "force-reload"),
             (Action::ToggleDevTools, "toggle-dev-tools"),
             (Action::CheckForUpdates, "check-for-updates"),
@@ -366,7 +396,11 @@ mod tests {
     fn each_visual_mode_item_sets_its_own_mode() {
         assert_eq!(
             VisualMode::ALL.map(Action::for_mode),
-            [Action::DefaultMode, Action::BlackMirrorMode]
+            [
+                Action::DefaultMode,
+                Action::BlackMirrorMode,
+                Action::MentalResetMode
+            ]
         );
     }
 }

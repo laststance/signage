@@ -3,6 +3,7 @@
 use tauri::{AppHandle, WebviewWindow};
 
 use crate::{
+    keyboard_layout::KeyboardLayout,
     login_item, mental_reset, menu,
     settings::{with_store, Settings},
     shortcuts, tray, updater, visual_mode,
@@ -65,6 +66,15 @@ pub fn set_start_at_login(app: AppHandle, start: bool) -> CommandResult {
         });
     }
     saved
+}
+
+/// Tells Settings how to show a shortcut on the current keyboard layout.
+///
+/// Settings asks for each shortcut it shows and for each one the user presses.
+/// Returns `None` (`null` in the page) when Signage cannot use the shortcut.
+#[tauri::command]
+pub fn describe_shortcut(shortcut: String) -> Option<String> {
+    shortcuts::display(&shortcut, KeyboardLayout::current().as_ref())
 }
 
 /// Handles **Save Changes** in Settings.

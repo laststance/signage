@@ -12,7 +12,8 @@ use tauri::{
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{
-    mental_reset, shortcuts, tray, updater, visual_mode, visual_mode::VisualMode, windows,
+    keyboard_layout::KeyboardLayout, mental_reset, shortcuts, tray, updater, visual_mode,
+    visual_mode::VisualMode, windows,
 };
 
 /// Everything a menu item can do.
@@ -217,7 +218,8 @@ fn settings_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
 }
 
 fn toggle_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
-    let accelerator = shortcuts::menu_accelerator(&shortcuts::saved_shortcut(app));
+    let layout = KeyboardLayout::current();
+    let accelerator = shortcuts::menu_accelerator(&shortcuts::saved_shortcut(app), layout.as_ref());
     item(
         app,
         Action::ToggleSignage,

@@ -3,9 +3,9 @@
 use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-use crate::{menu, settings::with_store, windows};
+use crate::{keyboard_layout::KeyboardLayout, menu, settings::with_store, windows};
 
 pub const DEFAULT_TOGGLE_SHORTCUT: &str = "CommandOrControl+Shift+S";
 
@@ -22,16 +22,7 @@ fn normalize(accelerator: &str) -> Option<String> {
     let mut main_key: Option<String> = None;
 
     for token in accelerator.split('+').map(str::trim) {
-        let modifier = match token.to_ascii_uppercase().as_str() {
-            "COMMANDORCONTROL" | "CMDORCTRL" | "COMMAND" | "CMD" | "SUPER" | "META" => {
-                Some("Command")
-            }
-            "CONTROL" | "CTRL" => Some("Control"),
-            "ALT" | "OPTION" | "ALTGR" => Some("Alt"),
-            "SHIFT" => Some("Shift"),
-            _ => None,
-        };
-        match modifier {
+        match modifier_name(token) {
             Some(name) if modifiers.contains(&name) => {}
             Some(name) => modifiers.push(name),
             // An empty token or a second main key makes the shortcut invalid.
@@ -49,6 +40,17 @@ fn normalize(accelerator: &str) -> Option<String> {
             .collect::<Vec<_>>()
             .join("+"),
     )
+}
+
+/// Finds the modifier that a part of an accelerator names. Keys give `None`.
+fn modifier_name(token: &str) -> Option<&'static str> {
+    match token.to_ascii_uppercase().as_str() {
+        "COMMANDORCONTROL" | "CMDORCTRL" | "COMMAND" | "CMD" | "SUPER" | "META" => Some("Command"),
+        "CONTROL" | "CTRL" => Some("Control"),
+        "ALT" | "OPTION" | "ALTGR" => Some("Alt"),
+        "SHIFT" => Some("Shift"),
+        _ => None,
+    }
 }
 
 /// Maps the key names that Electron and Tauri spell differently.
@@ -71,16 +73,57 @@ fn parse(accelerator: &str) -> Option<Shortcut> {
     normalize(accelerator)?.parse().ok()
 }
 
+/// Returns the character printed on the main key of a shortcut.
+///
+/// A saved letter names a key by its place on a US keyboard, so `Y` is the key
+/// with "Z" on a German one.
+fn printed(shortcut: Shortcut, layout: Option<&KeyboardLayout>) -> Option<char> {
+    layout?.printed(shortcut.key, shortcut.mods.contains(Modifiers::SUPER))
+}
+
+/// Returns a shortcut the way Settings shows it, such as `⌘ ⇧ Z`.
+///
+/// Called by the `describe_shortcut` command. Returns `None` for a shortcut that
+/// Signage cannot use.
+pub fn display(accelerator: &str, layout: Option<&KeyboardLayout>) -> Option<String> {
+    let key = printed(parse_allowed(accelerator)?, layout)
+        .map(|character| capital(character).to_string());
+    let signs = accelerator
+        .split('+')
+        .map(str::trim)
+        .map(|token| match modifier_name(token) {
+            Some("Command") => "⌘",
+            Some("Control") => "⌃",
+            Some("Alt") => "⌥",
+            Some(_) => "⇧",
+            // F6, Space and similar keys print no character, so their name stays.
+            None => key.as_deref().unwrap_or(token),
+        });
+    Some(signs.collect::<Vec<_>>().join(" "))
+}
+
+/// Returns the capital letter, or `character` itself when that is not one letter.
+/// "ß" would become "SS".
+fn capital(character: char) -> char {
+    let mut capitals = character.to_uppercase();
+    match (capitals.next(), capitals.next()) {
+        (Some(capital), None) => capital,
+        _ => character,
+    }
+}
+
 /// Returns the spelling for a menu item, or `None` when menus cannot show the key.
 ///
 /// Called by `menu.rs` for **Toggle Signage**.
 ///
-/// macOS menus have no sign for these keys. Building a menu with one fails, and
-/// a menu that fails would stop the launch.
-pub fn menu_accelerator(accelerator: &str) -> Option<String> {
-    let key = parse(accelerator)?.key;
+/// macOS finds the item by the character of the pressed key, not by its place, so
+/// the item gets the printed character.
+pub fn menu_accelerator(accelerator: &str, layout: Option<&KeyboardLayout>) -> Option<String> {
+    let shortcut = parse(accelerator)?;
+    // macOS menus have no sign for these keys. Building a menu with one fails, and
+    // a menu that fails would stop the launch.
     let has_menu_sign = !matches!(
-        key,
+        shortcut.key,
         Code::CapsLock
             | Code::NumLock
             | Code::AudioVolumeDown
@@ -93,7 +136,17 @@ pub fn menu_accelerator(accelerator: &str) -> Option<String> {
             | Code::MediaTrackNext
             | Code::MediaTrackPrevious
     );
-    has_menu_sign.then(|| normalize(accelerator)).flatten()
+    let by_place = normalize(accelerator).filter(|_| has_menu_sign)?;
+    let Some(printed) = printed(shortcut, layout) else {
+        return Some(by_place);
+    };
+
+    let modifiers = by_place.rfind('+').map_or("", |plus| &by_place[..=plus]);
+    let by_character = format!("{modifiers}{}", printed.to_ascii_uppercase());
+    // Tauri can only give a menu item the characters of a US keyboard, so a key
+    // such as "ö" leaves the item without one. The ASCII check stops "ı", which
+    // Tauri would read as "I".
+    (printed.is_ascii() && parse(&by_character).is_some()).then_some(by_character)
 }
 
 /// Parses a shortcut that is safe to take over in every app.
@@ -188,12 +241,14 @@ fn unregister(app: &AppHandle, shortcut: Shortcut) {
     }
 }
 
-/// protects=the key a saved shortcut stands for; fails_when=a shortcut from 1.x
-/// changes, gets lost or stops the launch; no_claim=registration in macOS (VM run).
+/// protects=the key a saved shortcut stands for and the letter shown for it;
+/// fails_when=a saved shortcut changes, gets lost or stops the launch, or Settings
+/// or a menu shows the letter of another key; no_claim=registration in macOS and
+/// how it draws menus (VM run).
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tauri_plugin_global_shortcut::Modifiers;
+    use crate::keyboard_layout::{ANSI, JIS};
 
     fn shortcut(modifiers: Modifiers, code: Code) -> Option<Shortcut> {
         Some(Shortcut::new(Some(modifiers), code))
@@ -310,17 +365,182 @@ mod tests {
             "Command+CapsLock",
         ] {
             assert!(parse_allowed(accelerator).is_some(), "{accelerator}");
-            assert_eq!(menu_accelerator(accelerator), None, "{accelerator}");
+            assert_eq!(menu_accelerator(accelerator, None), None, "{accelerator}");
         }
     }
 
     #[test]
     fn menus_show_the_shortcuts_people_use() {
         assert_eq!(
-            menu_accelerator("CommandOrControl+Shift+S").as_deref(),
+            menu_accelerator("CommandOrControl+Shift+S", None).as_deref(),
             Some("Command+Shift+S")
         );
-        assert_eq!(menu_accelerator("F6").as_deref(), Some("F6"));
-        assert_eq!(menu_accelerator("Alt+Return").as_deref(), Some("Alt+Enter"));
+        assert_eq!(menu_accelerator("F6", None).as_deref(), Some("F6"));
+        assert_eq!(
+            menu_accelerator("Alt+Return", None).as_deref(),
+            Some("Alt+Enter")
+        );
+    }
+
+    /// Checks what Settings shows for saved shortcuts on one keyboard layout.
+    fn assert_shown(layout: &KeyboardLayout, expected: &[(&str, &str)]) {
+        for (accelerator, shown) in expected {
+            let display = display(accelerator, Some(layout));
+            assert_eq!(display.as_deref(), Some(*shown), "{accelerator}");
+        }
+    }
+
+    /// Checks the key that **Toggle Signage** gets on one keyboard layout.
+    fn assert_menu_key(layout: &KeyboardLayout, expected: &[(&str, Option<&str>)]) {
+        for (accelerator, menu_key) in expected {
+            let menu_accelerator = menu_accelerator(accelerator, Some(layout));
+            assert_eq!(menu_accelerator.as_deref(), *menu_key, "{accelerator}");
+        }
+    }
+
+    #[test]
+    fn a_us_keyboard_shows_every_shortcut_as_before() {
+        let us = KeyboardLayout::named("US", ANSI);
+
+        assert_shown(
+            &us,
+            &[
+                ("CommandOrControl+Shift+S", "⌘ ⇧ S"),
+                ("CommandOrControl+Shift+1", "⌘ ⇧ 1"),
+                ("Alt+S", "⌥ S"),
+                ("Control+Option+K", "⌃ ⌥ K"),
+                ("CommandOrControl+Semicolon", "⌘ ;"),
+                ("CommandOrControl+Shift+Space", "⌘ ⇧ Space"),
+                ("CommandOrControl+Return", "⌘ Return"),
+                ("CommandOrControl+Up", "⌘ Up"),
+                ("F6", "F6"),
+            ],
+        );
+        assert_menu_key(
+            &us,
+            &[
+                ("CommandOrControl+Shift+S", Some("Command+Shift+S")),
+                ("CommandOrControl+Semicolon", Some("Command+;")),
+                ("CommandOrControl+Shift+Space", Some("Command+Shift+Space")),
+                ("F6", Some("F6")),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_german_keyboard_shows_the_printed_letters() {
+        let german = KeyboardLayout::named("German", ANSI);
+
+        assert_shown(
+            &german,
+            &[
+                ("CommandOrControl+Shift+Y", "⌘ ⇧ Z"),
+                ("CommandOrControl+Shift+Z", "⌘ ⇧ Y"),
+                ("CommandOrControl+Shift+Semicolon", "⌘ ⇧ Ö"),
+                ("CommandOrControl+Shift+Minus", "⌘ ⇧ ß"),
+                ("CommandOrControl+Shift+BracketRight", "⌘ ⇧ +"),
+            ],
+        );
+        assert_menu_key(
+            &german,
+            &[
+                ("CommandOrControl+Shift+Y", Some("Command+Shift+Z")),
+                ("CommandOrControl+Shift+Semicolon", None),
+                ("CommandOrControl+Shift+BracketRight", None),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_french_keyboard_shows_the_printed_letters_and_digits() {
+        let french = KeyboardLayout::named("French", ANSI);
+
+        assert_shown(
+            &french,
+            &[
+                ("CommandOrControl+Shift+Semicolon", "⌘ ⇧ M"),
+                ("CommandOrControl+Shift+Q", "⌘ ⇧ A"),
+                ("CommandOrControl+Shift+M", "⌘ ⇧ ,"),
+                ("CommandOrControl+Shift+1", "⌘ ⇧ 1"),
+            ],
+        );
+        assert_menu_key(
+            &french,
+            &[
+                ("CommandOrControl+Shift+Semicolon", Some("Command+Shift+M")),
+                ("CommandOrControl+Shift+1", Some("Command+Shift+1")),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_russian_keyboard_shows_the_latin_letter_that_command_gives() {
+        let russian = KeyboardLayout::named("Russian", ANSI);
+
+        assert_shown(
+            &russian,
+            &[("CommandOrControl+Shift+S", "⌘ ⇧ S"), ("Alt+S", "⌥ Ы")],
+        );
+        assert_menu_key(
+            &russian,
+            &[
+                ("CommandOrControl+Shift+S", Some("Command+Shift+S")),
+                ("Alt+S", None),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_turkish_dotless_i_does_not_become_the_menu_key_of_the_other_i() {
+        let turkish = KeyboardLayout::named("Turkish-QWERTY-PC", ANSI);
+
+        assert_menu_key(
+            &turkish,
+            &[
+                ("CommandOrControl+I", None),
+                ("CommandOrControl+Quote", Some("Command+I")),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_japanese_keyboard_shows_the_signs_at_their_own_places() {
+        let japanese = KeyboardLayout::named("ABC", JIS);
+
+        assert_shown(
+            &japanese,
+            &[
+                ("CommandOrControl+Shift+S", "⌘ ⇧ S"),
+                ("CommandOrControl+BracketLeft", "⌘ @"),
+            ],
+        );
+    }
+
+    #[test]
+    fn settings_refuses_keys_that_macos_cannot_register() {
+        for accelerator in [
+            "CommandOrControl+IntlBackslash",
+            "CommandOrControl+IntlRo",
+            "CommandOrControl+IntlYen",
+            "CommandOrControl+NumpadComma",
+            "CommandOrControl+Lang2",
+            "CommandOrControl+KanaMode",
+            "CommandOrControl+Help",
+            "CommandOrControl+Unidentified",
+        ] {
+            assert_eq!(display(accelerator, None), None, "{accelerator}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_keyboard_layout_shows_the_saved_names() {
+        assert_eq!(
+            display("CommandOrControl+Shift+Y", None).as_deref(),
+            Some("⌘ ⇧ Y")
+        );
+        assert_eq!(
+            menu_accelerator("CommandOrControl+Shift+Y", None).as_deref(),
+            Some("Command+Shift+Y")
+        );
     }
 }

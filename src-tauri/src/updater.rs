@@ -242,7 +242,16 @@ pub async fn install_and_restart(app: AppHandle) {
 ///
 /// `main.rs` calls this when the app exits. After [`install_and_restart`]
 /// nothing is left to install.
+///
+/// A quit, logout or shutdown must not ask for a password. An update that needs
+/// one is dropped here. The check after the next launch finds it again, and
+/// **Restart** in the update banner asks.
 pub fn install_on_exit(app: &AppHandle) {
+    let is_waiting = state(app, |state| state.ready.is_some());
+    if is_waiting && app_bundle::needs_administrator() {
+        log::info!("Update not installed on quit: it needs an administrator");
+        return;
+    }
     install_ready(app);
 }
 

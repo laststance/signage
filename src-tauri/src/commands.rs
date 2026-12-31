@@ -68,6 +68,16 @@ pub fn set_start_at_login(app: AppHandle, start: bool) -> CommandResult {
     saved
 }
 
+/// Handles **Open Mental Reset Mode when idle**. 0 minutes is off.
+///
+/// The loop in `idle.rs` reads the setting each time it looks, so nothing restarts.
+#[tauri::command]
+pub fn set_mental_reset_after_idle_minutes(app: AppHandle, minutes: u64) -> CommandResult {
+    save(&app, |settings| {
+        settings.mental_reset_after_idle_minutes = minutes;
+    })
+}
+
 /// Tells Settings how to show a shortcut on the current keyboard layout.
 ///
 /// Settings asks for each shortcut it shows and for each one the user presses.

@@ -3,6 +3,7 @@
 mod app_bundle;
 mod commands;
 mod events;
+mod idle;
 mod keyboard_layout;
 mod login_item;
 mod mental_reset;
@@ -46,6 +47,7 @@ fn main() {
             commands::set_show_in_menu_bar,
             commands::set_hide_app_icon,
             commands::set_start_at_login,
+            commands::set_mental_reset_after_idle_minutes,
             commands::describe_shortcut,
             commands::change_shortcut,
             commands::reset_shortcut,
@@ -97,6 +99,7 @@ fn setup(app: &App) -> tauri::Result<()> {
     }
     shortcuts::register_saved(app);
     windows::create_main(app)?;
+    idle::start(app);
     updater::start(app);
     Ok(())
 }

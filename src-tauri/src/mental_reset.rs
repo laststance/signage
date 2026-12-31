@@ -242,8 +242,13 @@ pub fn start(app: &AppHandle) {
     let Some(run) = with_state(app, MentalReset::start) else {
         // The click has flipped the check mark.
         menu::check_visual_mode(app, visual_mode::current(app));
-        if with_state(app, |state| state.started().is_some()) {
-            windows::bring_to_front(&main);
+        if let Some(run) = with_state(app, |state| state.started().map(|_| state.run)) {
+            windows::behind_dock_icon(app, move |app| {
+                // The 10 minutes can end while this waits. Signage stays hidden then.
+                if with_state(app, |state| state.is_current(run)) {
+                    windows::show_and_focus(&main);
+                }
+            });
         }
         return;
     };

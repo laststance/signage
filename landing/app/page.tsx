@@ -183,8 +183,8 @@ export default function Home() {
                   <div className="text-4xl mb-4">🧠</div>
                   <h3 className="text-xl font-semibold mb-4">Neural Reset</h3>
                   <p className="text-gray-400">
-                    Activates during system idle time to help your brain
-                    disconnect and recharge naturally
+                    Opens by itself when you step away, if you turn that on in
+                    Settings. A click then starts the 10-minute break
                   </p>
                 </div>
 

@@ -151,7 +151,7 @@ The application uses `tauri-plugin-updater` for automatic updates with a VS Code
 2. Updates download silently in background
 3. User sees non-intrusive banner at window bottom when update is ready
 4. User clicks "Restart" to install, or dismisses to continue working
-5. Update auto-installs on next app quit
+5. Update auto-installs on next app quit, unless that needs an administrator password. Then it waits for **Restart**
 
 **Security Configuration**:
 

@@ -12,6 +12,8 @@ export interface Settings {
   showInMenuBar: boolean
   hideAppIcon: boolean
   startAtLogin: boolean
+  /** 0, 5, 10, 15 or 30. 0 is off. */
+  mentalResetAfterIdleMinutes: number
 }
 
 /**
@@ -95,6 +97,16 @@ export const setHideAppIcon = async (hide: boolean): Promise<void> =>
  */
 export const setStartAtLogin = async (start: boolean): Promise<void> =>
   invoke('set_start_at_login', { start })
+
+/**
+ * Applies the **Open Mental Reset Mode when idle** choice.
+ *
+ * @param minutes - One of the choices in Settings. 0 is off.
+ * @throws When the settings file cannot be saved.
+ */
+export const setMentalResetAfterIdleMinutes = async (
+  minutes: number,
+): Promise<void> => invoke('set_mental_reset_after_idle_minutes', { minutes })
 
 /**
  * Saves a new global shortcut. Called by **Save Changes** in Settings.

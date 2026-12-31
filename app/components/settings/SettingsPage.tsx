@@ -3,7 +3,7 @@
  * Main settings interface for the application.
  * Extensible design for future settings additions.
  */
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, type ChangeEvent } from 'react'
 
 import { Button } from '@/app/components/ui/button'
 import {
@@ -21,6 +21,7 @@ import {
   getSettings,
   resetShortcut,
   setHideAppIcon,
+  setMentalResetAfterIdleMinutes,
   setShowInMenuBar,
   setStartAtLogin,
   type Settings,
@@ -34,6 +35,7 @@ const INITIAL_SETTINGS: Settings = {
   showInMenuBar: true,
   hideAppIcon: false,
   startAtLogin: false,
+  mentalResetAfterIdleMinutes: 0,
 }
 
 export default function SettingsPage() {
@@ -80,28 +82,29 @@ export default function SettingsPage() {
   }, [])
 
   /**
-   * Shows a switch change at once, then applies it.
+   * Shows a change in the General card at once, then applies it.
    *
-   * The switch goes back when the change fails, so it never shows a state that
-   * macOS or the settings file does not have. Called by the three switches.
+   * The control goes back when the change fails, so it never shows a state that
+   * macOS or the settings file does not have. Called by the three switches and
+   * the idle time.
    *
    * @param apply - Sends the change to the Rust core.
    * @param failureMessage - Shown when `apply` fails.
    */
-  const applySwitch = useCallback(
-    async (
-      setting: 'showInMenuBar' | 'hideAppIcon' | 'startAtLogin',
-      checked: boolean,
-      apply: (checked: boolean) => Promise<void>,
+  const applySetting = useCallback(
+    async <Name extends Exclude<keyof Settings, 'toggleShortcut'>>(
+      setting: Name,
+      value: Settings[Name],
+      apply: (value: Settings[Name]) => Promise<void>,
       failureMessage: string,
     ) => {
-      setSettings((prev) => ({ ...prev, [setting]: checked }))
+      setSettings((prev) => ({ ...prev, [setting]: value }))
       setSaveMessage(null)
       try {
-        await apply(checked)
+        await apply(value)
         // Set both: a refresh with the old state may have arrived meanwhile.
-        setSettings((prev) => ({ ...prev, [setting]: checked }))
-        setOriginalSettings((prev) => ({ ...prev, [setting]: checked }))
+        setSettings((prev) => ({ ...prev, [setting]: value }))
+        setOriginalSettings((prev) => ({ ...prev, [setting]: value }))
       } catch (error) {
         console.error(`Failed to update ${setting}:`, error)
         setSaveMessage(failureMessage)
@@ -114,7 +117,7 @@ export default function SettingsPage() {
   )
 
   const handleShowInMenuBarChange = async (checked: boolean): Promise<void> =>
-    applySwitch(
+    applySetting(
       'showInMenuBar',
       checked,
       setShowInMenuBar,
@@ -122,7 +125,7 @@ export default function SettingsPage() {
     )
 
   const handleHideAppIconChange = async (checked: boolean): Promise<void> =>
-    applySwitch(
+    applySetting(
       'hideAppIcon',
       checked,
       setHideAppIcon,
@@ -130,11 +133,21 @@ export default function SettingsPage() {
     )
 
   const handleStartAtLoginChange = async (checked: boolean): Promise<void> =>
-    applySwitch(
+    applySetting(
       'startAtLogin',
       checked,
       setStartAtLogin,
       'Could not change Start at Login. Check Login Items in System Settings.',
+    )
+
+  const handleIdleMinutesChange = async (
+    event: ChangeEvent<HTMLSelectElement>,
+  ): Promise<void> =>
+    applySetting(
+      'mentalResetAfterIdleMinutes',
+      Number(event.target.value),
+      setMentalResetAfterIdleMinutes,
+      'Could not change Open Mental Reset Mode when idle.',
     )
 
   const handleSave = useCallback(async () => {
@@ -263,6 +276,33 @@ export default function SettingsPage() {
                 checked={settings.startAtLogin}
                 onCheckedChange={handleStartAtLoginChange}
               />
+            </div>
+
+            <Separator />
+
+            {/* Open Mental Reset Mode when idle */}
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-0.5">
+                <Label htmlFor="mental-reset-after-idle">
+                  Open Mental Reset Mode when idle
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Shows the start screen after this time without input. Waits
+                  while a video, a call or another app keeps the display on.
+                </p>
+              </div>
+              <select
+                id="mental-reset-after-idle"
+                value={settings.mentalResetAfterIdleMinutes}
+                onChange={handleIdleMinutesChange}
+                className="h-9 shrink-0 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value={0}>Off</option>
+                <option value={5}>5 minutes</option>
+                <option value={10}>10 minutes</option>
+                <option value={15}>15 minutes</option>
+                <option value={30}>30 minutes</option>
+              </select>
             </div>
           </CardContent>
         </Card>

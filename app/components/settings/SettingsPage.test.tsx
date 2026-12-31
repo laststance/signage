@@ -15,6 +15,7 @@ const SAVED_SETTINGS = {
   showInMenuBar: true,
   hideAppIcon: false,
   startAtLogin: false,
+  mentalResetAfterIdleMinutes: 15,
 }
 
 /** Answers the page's commands in place of the Rust core and records them. */
@@ -54,6 +55,9 @@ test('Settings opens with the saved values', async () => {
   expect(
     screen.getByRole('switch', { name: 'Start at Login' }),
   ).not.toBeChecked()
+  expect(
+    screen.getByRole('combobox', { name: 'Open Mental Reset Mode when idle' }),
+  ).toHaveDisplayValue('15 minutes')
   expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
 })
 
@@ -71,6 +75,51 @@ test.each([
 
   // Assert
   expect(calls).toEqual([[command, args]])
+})
+
+test.each([
+  ['Off', 0],
+  ['5 minutes', 5],
+  ['10 minutes', 10],
+  ['30 minutes', 30],
+])('the idle time %s applies at once', async (choice, minutes) => {
+  // Arrange
+  const calls = mockCommands()
+  const user = await renderLoadedPage()
+  const idleTime = screen.getByRole('combobox', {
+    name: 'Open Mental Reset Mode when idle',
+  })
+
+  // Act
+  await user.selectOptions(idleTime, choice)
+
+  // Assert
+  expect(calls).toEqual([['set_mental_reset_after_idle_minutes', { minutes }]])
+  expect(idleTime).toHaveDisplayValue(choice)
+})
+
+test('an idle time that cannot be saved goes back to the saved one', async () => {
+  // Arrange
+  mockCommands({
+    set_mental_reset_after_idle_minutes: () => {
+      throw new Error('Failed to save settings')
+    },
+  })
+  const user = await renderLoadedPage()
+  const idleTime = screen.getByRole('combobox', {
+    name: 'Open Mental Reset Mode when idle',
+  })
+
+  // Act
+  await user.selectOptions(idleTime, 'Off')
+
+  // Assert
+  expect(
+    await screen.findByText(
+      'Could not change Open Mental Reset Mode when idle.',
+    ),
+  ).toBeVisible()
+  expect(idleTime).toHaveDisplayValue('15 minutes')
 })
 
 test('Start at Login goes back to off when macOS refuses', async () => {

@@ -18,11 +18,32 @@ const SAVED_SETTINGS = {
   mentalResetAfterIdleMinutes: 15,
 }
 
+/**
+ * What Rust answers for a shortcut. The tests in `shortcuts.rs` check the same
+ * pairs for the German and French layouts.
+ */
+const SHORTCUT_LABELS: Record<string, string> = {
+  F6: 'F6',
+  F7: 'F7',
+  'Alt+S': '⌥ S',
+  'CommandOrControl+Shift+1': '⌘ ⇧ 1',
+  'CommandOrControl+Shift+S': '⌘ ⇧ S',
+  'CommandOrControl+Shift+Y': '⌘ ⇧ Z',
+  'CommandOrControl+Shift+Semicolon': '⌘ ⇧ M',
+}
+
+/** Answers `describe_shortcut`. Any other shortcut is one Rust cannot use. */
+function describe(args: unknown) {
+  const { shortcut } = args as { shortcut: string }
+  return SHORTCUT_LABELS[shortcut] ?? null
+}
+
 /** Answers the page's commands in place of the Rust core and records them. */
 function mockCommands(answers: Record<string, () => unknown> = {}) {
   const calls: [string, unknown][] = []
   mockIPC((command, args) => {
     if (command === 'get_settings') return SAVED_SETTINGS
+    if (command === 'describe_shortcut') return describe(args)
     calls.push([command, args])
     return answers[command]?.()
   })
@@ -148,8 +169,9 @@ test('Start at Login goes back to off when macOS refuses', async () => {
 test('two failed clicks on a switch leave it at the saved value', async () => {
   // Arrange: both changes wait until the test lets them fail.
   const failures: (() => void)[] = []
-  mockIPC(async (command) => {
+  mockIPC(async (command, args) => {
     if (command === 'get_settings') return SAVED_SETTINGS
+    if (command === 'describe_shortcut') return describe(args)
     return new Promise((_resolve, reject) => {
       failures.push(() => reject(new Error('Failed to save settings')))
     })
@@ -172,10 +194,10 @@ test('two failed clicks on a switch leave it at the saved value', async () => {
 test('Start at Login follows a change made in System Settings', async () => {
   // Arrange
   let startAtLogin = false
-  mockIPC((command) =>
+  mockIPC((command, args) =>
     command === 'get_settings'
       ? { ...SAVED_SETTINGS, startAtLogin }
-      : undefined,
+      : describe(args),
   )
   const user = await renderLoadedPage()
   await user.click(screen.getByRole('textbox'))
@@ -213,17 +235,34 @@ test.each([
 })
 
 test.each([
-  ['Option+S', 'ß', 'KeyS', { altKey: true }, 'Alt+S'],
+  ['Option+S on a US', 'ß', 'KeyS', { altKey: true }, 'Alt+S', '⌥ S'],
   [
-    'Command+Shift+1',
+    'Command+Shift+1 on a US',
     '!',
     'Digit1',
     { metaKey: true, shiftKey: true },
     'CommandOrControl+Shift+1',
+    '⌘ ⇧ 1',
+  ],
+  [
+    'Command+Shift+Z on a German',
+    'z',
+    'KeyY',
+    { metaKey: true, shiftKey: true },
+    'CommandOrControl+Shift+Y',
+    '⌘ ⇧ Z',
+  ],
+  [
+    'Command+Shift+M on a French',
+    'M',
+    'Semicolon',
+    { metaKey: true, shiftKey: true },
+    'CommandOrControl+Shift+Semicolon',
+    '⌘ ⇧ M',
   ],
 ])(
-  'recording %s keeps the key that macOS turns into %s',
-  async (_name, key, code, modifiers, shortcut) => {
+  '%s keyboard saves the pressed key and shows its letter',
+  async (_name, key, code, modifiers, shortcut, label) => {
     // Arrange
     const calls = mockCommands({ change_shortcut: () => true })
     const user = await renderLoadedPage()
@@ -240,8 +279,40 @@ test.each([
 
     // Assert
     expect(calls).toEqual([['change_shortcut', { shortcut }]])
+    expect(input).toHaveValue(label)
+    // "Current" shows the saved shortcut the same way.
+    expect(await screen.findByText(label)).toBeVisible()
   },
 )
+
+test('a key that cannot be a shortcut is refused, and the next key records', async () => {
+  // Arrange
+  mockCommands()
+  const user = await renderLoadedPage()
+  const input = screen.getByRole('textbox')
+  await user.click(input)
+
+  // Act: the key left of 1 on a German keyboard.
+  input.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: '^',
+      code: 'IntlBackslash',
+      bubbles: true,
+      metaKey: true,
+    }),
+  )
+
+  // Assert
+  await waitFor(() => expect(input).toHaveValue('This key cannot be used'))
+  expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+
+  // Act
+  await user.keyboard('{F7}')
+
+  // Assert
+  await waitFor(() => expect(input).toHaveValue('F7'))
+  expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
+})
 
 test('Escape stops recording and keeps the shortcut', async () => {
   // Arrange
@@ -281,8 +352,9 @@ test('a shortcut that cannot register shows why and keeps the old one', async ()
 test('Reset to Default brings back the default shortcut', async () => {
   // Arrange
   let toggleShortcut = 'F6'
-  mockIPC((command) => {
+  mockIPC((command, args) => {
     if (command === 'get_settings') return { ...SAVED_SETTINGS, toggleShortcut }
+    if (command === 'describe_shortcut') return describe(args)
     if (command === 'reset_shortcut')
       toggleShortcut = 'CommandOrControl+Shift+S'
     return true

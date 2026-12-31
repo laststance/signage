@@ -7,44 +7,42 @@ import { useState, useCallback, useRef, useEffect } from 'react'
 
 import { Button } from '@/app/components/ui/button'
 import { Input } from '@/app/components/ui/input'
+import { describeShortcut } from '@/app/lib/desktop'
 import { cn } from '@/app/lib/utils'
 
 interface ShortcutInputProps {
   value: string
   onChange: (shortcut: string) => void
-  onValidate?: (shortcut: string) => boolean
   className?: string
 }
 
 /**
- * Maps browser key names to accelerator key names
+ * Keeps the text that shows a shortcut, such as `⌘ ⇧ Z`.
+ *
+ * Asks the Rust core again when `shortcut` changes, so the text follows a moment
+ * later. Used by `ShortcutInput` and for **Current** in `SettingsPage`.
+ *
+ * @returns The text, and a function that replaces it at once.
  */
-function keyToAccelerator(key: string): string {
-  const keyMap: Record<string, string> = {
-    ' ': 'Space',
-    ArrowUp: 'Up',
-    ArrowDown: 'Down',
-    ArrowLeft: 'Left',
-    ArrowRight: 'Right',
-    Escape: 'Esc',
-    Enter: 'Return',
-  }
-  return keyMap[key] || key
-}
+export function useShortcutLabel(shortcut: string) {
+  const [label, setLabel] = useState('')
 
-/**
- * Formats an accelerator string for display with macOS symbols
- */
-export function formatAcceleratorDisplay(accelerator: string): string {
-  if (!accelerator) return ''
-  return accelerator
-    .replace('CommandOrControl', '\u2318')
-    .replace('Command', '\u2318')
-    .replace('Control', '\u2303')
-    .replace('Shift', '\u21E7')
-    .replace('Alt', '\u2325')
-    .replace('Option', '\u2325')
-    .replace(/\+/g, ' ')
+  useEffect(() => {
+    let isCurrent = true
+    const updateLabel = async (): Promise<void> => {
+      const description = await describeShortcut(shortcut)
+      // An unusable shortcut in the settings file shows as it is.
+      if (isCurrent) setLabel(description ?? shortcut)
+    }
+    updateLabel().catch((error: unknown) => {
+      console.error('Failed to read the shortcut:', error)
+    })
+    return (): void => {
+      isCurrent = false
+    }
+  }, [shortcut])
+
+  return [label, setLabel] as const
 }
 
 /**
@@ -77,16 +75,10 @@ function eventToAccelerator(e: KeyboardEvent): string | null {
     modifiers.push('Alt')
   }
 
-  // Get the main key
-  let key = e.key
-
   // Handle function keys
-  if (key.startsWith('F') && /^F\d+$/.test(key)) {
+  if (/^F\d+$/.test(e.key)) {
     // F1-F12 can be used alone
-    if (modifiers.length === 0) {
-      return key
-    }
-    return [...modifiers, key].join('+')
+    return [...modifiers, e.key].join('+')
   }
 
   // For other keys, require at least one modifier
@@ -94,10 +86,10 @@ function eventToAccelerator(e: KeyboardEvent): string | null {
     return null
   }
 
-  // Option and Shift change `key`: Option+S gives "ß" and Shift+1 gives "!".
-  // `code` names the key itself.
-  const letterOrDigit = /^(?:Key|Digit)(.)$/.exec(e.code)?.[1]
-  key = letterOrDigit ?? keyToAccelerator(key)
+  // `code` names the key by its place. `key` changes with Option, with Shift and
+  // with the keyboard layout: M on a French keyboard is "Semicolon" here.
+  const key =
+    e.code === 'Enter' ? 'Return' : e.code.replace(/^(?:Key|Digit|Arrow)/, '')
 
   return [...modifiers, key].join('+')
 }
@@ -105,17 +97,32 @@ function eventToAccelerator(e: KeyboardEvent): string | null {
 export default function ShortcutInput({
   value,
   onChange,
-  onValidate,
   className,
 }: ShortcutInputProps) {
   const [isRecording, setIsRecording] = useState(false)
-  const [displayValue, setDisplayValue] = useState('')
+  const [isRefused, setIsRefused] = useState(false)
+  const [label, setLabel] = useShortcutLabel(value)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // Update display value when value prop changes
-  useEffect(() => {
-    setDisplayValue(formatAcceleratorDisplay(value))
-  }, [value])
+  const prompt = isRefused ? 'This key cannot be used' : 'Press keys...'
+
+  /**
+   * Takes a pressed shortcut, or refuses one that Signage cannot register.
+   */
+  const record = useCallback(
+    async (accelerator: string): Promise<void> => {
+      const description = await describeShortcut(accelerator)
+      // Some keys of ISO and JIS keyboards cannot be a global shortcut.
+      if (description === null) {
+        setIsRefused(true)
+        return
+      }
+      onChange(accelerator)
+      setLabel(description)
+      setIsRecording(false)
+    },
+    [onChange, setLabel],
+  )
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -127,7 +134,6 @@ export default function ShortcutInput({
       // Handle Escape to cancel
       if (e.key === 'Escape') {
         setIsRecording(false)
-        setDisplayValue(formatAcceleratorDisplay(value))
         return
       }
 
@@ -140,44 +146,32 @@ export default function ShortcutInput({
         !e.altKey
       ) {
         onChange('')
-        setDisplayValue('')
+        setLabel('')
         setIsRecording(false)
         return
       }
 
       const accelerator = eventToAccelerator(e.nativeEvent)
       if (accelerator) {
-        // Validate if validator provided
-        if (onValidate && !onValidate(accelerator)) {
-          // Invalid shortcut - show feedback
-          setDisplayValue('Invalid shortcut')
-          setTimeout(() => {
-            setDisplayValue(formatAcceleratorDisplay(value))
-          }, 1000)
-          return
-        }
-
-        onChange(accelerator)
-        setDisplayValue(formatAcceleratorDisplay(accelerator))
-        setIsRecording(false)
+        record(accelerator).catch((error: unknown) => {
+          console.error('Failed to record the shortcut:', error)
+        })
       }
     },
-    [isRecording, onChange, onValidate, value],
+    [isRecording, onChange, record, setLabel],
   )
 
   const handleFocus = useCallback(() => {
     setIsRecording(true)
-    setDisplayValue('Press keys...')
+    setIsRefused(false)
   }, [])
 
   const handleBlur = useCallback(() => {
     setIsRecording(false)
-    setDisplayValue(formatAcceleratorDisplay(value))
-  }, [value])
+  }, [])
 
   const handleClear = useCallback(() => {
     onChange('')
-    setDisplayValue('')
     inputRef.current?.focus()
   }, [onChange])
 
@@ -187,7 +181,7 @@ export default function ShortcutInput({
         <Input
           ref={inputRef}
           type="text"
-          value={displayValue}
+          value={isRecording ? prompt : label}
           readOnly
           onKeyDown={handleKeyDown}
           onFocus={handleFocus}

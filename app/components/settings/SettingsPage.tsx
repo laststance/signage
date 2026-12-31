@@ -27,7 +27,7 @@ import {
   type Settings,
 } from '@/app/lib/desktop'
 
-import ShortcutInput, { formatAcceleratorDisplay } from './ShortcutInput'
+import ShortcutInput, { useShortcutLabel } from './ShortcutInput'
 
 /** Shown for a moment, until the Rust core answers. */
 const INITIAL_SETTINGS: Settings = {
@@ -43,6 +43,7 @@ export default function SettingsPage() {
   const [originalSettings, setOriginalSettings] = useState(INITIAL_SETTINGS)
   const [isSaving, setIsSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
+  const [currentShortcut] = useShortcutLabel(originalSettings.toggleShortcut)
 
   // Load current settings on mount
   useEffect(() => {
@@ -332,10 +333,7 @@ export default function SettingsPage() {
 
             <div className="flex items-center gap-2 pt-2">
               <div className="text-sm text-muted-foreground">
-                Current:{' '}
-                <span className="font-mono">
-                  {formatAcceleratorDisplay(originalSettings.toggleShortcut)}
-                </span>
+                Current: <span className="font-mono">{currentShortcut}</span>
               </div>
             </div>
           </CardContent>

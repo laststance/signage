@@ -4,6 +4,7 @@ mod app_bundle;
 mod commands;
 mod events;
 mod idle;
+mod keyboard_layout;
 mod login_item;
 mod mental_reset;
 mod menu;
@@ -47,6 +48,7 @@ fn main() {
             commands::set_hide_app_icon,
             commands::set_start_at_login,
             commands::set_mental_reset_after_idle_minutes,
+            commands::describe_shortcut,
             commands::change_shortcut,
             commands::reset_shortcut,
             commands::get_visual_mode,

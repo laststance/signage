@@ -44,7 +44,7 @@ pnpm build:unpack                                               # Build unsigned
    - [menu.rs](src-tauri/src/menu.rs), [tray.rs](src-tauri/src/tray.rs): app menu and menu bar icon
    - [mental_reset.rs](src-tauri/src/mental_reset.rs), [window_frames.rs](src-tauri/src/window_frames.rs): Mental Reset Mode
    - [idle.rs](src-tauri/src/idle.rs): opens Mental Reset Mode when nobody uses the Mac
-   - [shortcuts.rs](src-tauri/src/shortcuts.rs): global shortcut
+   - [shortcuts.rs](src-tauri/src/shortcuts.rs), [keyboard_layout.rs](src-tauri/src/keyboard_layout.rs): global shortcut and the letter printed on its key
    - [settings.rs](src-tauri/src/settings.rs): `settings.json`, with the import from 1.x
    - [login_item.rs](src-tauri/src/login_item.rs): Start at Login
    - [updater.rs](src-tauri/src/updater.rs): automatic updates
@@ -154,7 +154,7 @@ The application uses `tauri-plugin-updater` for automatic updates with a VS Code
 2. Updates download silently in background
 3. User sees non-intrusive banner at window bottom when update is ready
 4. User clicks "Restart" to install, or dismisses to continue working
-5. Update auto-installs on next app quit
+5. Update auto-installs on next app quit, unless that needs an administrator password. Then it waits for **Restart**
 
 **Security Configuration**:
 

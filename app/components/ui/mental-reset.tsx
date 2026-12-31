@@ -1,0 +1,168 @@
+import { useEffect, useRef } from 'react'
+
+import {
+  getMentalResetStart,
+  getWindowFrames,
+  type WindowFrame,
+} from '@/app/lib/desktop'
+
+import {
+  answersPointer,
+  type Ending,
+  LINES_START,
+  planEnding,
+  type Scene,
+  sceneAt,
+} from './mental-reset-timeline'
+
+/** Paints one moment on the empty canvas. Called by `MentalReset` for every frame. */
+const paint = (
+  context: CanvasRenderingContext2D,
+  { dots, texts, lines }: Scene,
+  width: number,
+): void => {
+  for (const { x, y, radius, alpha } of dots) {
+    context.fillStyle = `rgba(255, 255, 255, ${alpha})`
+    context.beginPath()
+    context.arc(x, y, radius, 0, 2 * Math.PI)
+    context.fill()
+  }
+
+  context.textAlign = 'center'
+  for (const { text, y, size, weight, alpha } of texts) {
+    context.font = `${weight} ${size}px -apple-system, system-ui, sans-serif`
+    context.fillStyle = `rgba(214, 218, 226, ${alpha})`
+    context.fillText(text, width / 2, y)
+  }
+
+  context.lineWidth = 1
+  for (const { from, to, alpha } of lines) {
+    context.strokeStyle = `rgba(205, 212, 226, ${alpha})`
+    context.beginPath()
+    context.moveTo(from.x, from.y)
+    context.lineTo(to.x, to.y)
+    context.stroke()
+  }
+}
+
+/**
+ * The 10-minute break on an almost black screen.
+ *
+ * `App` shows it while the visual mode is `mentalreset`. Rust owns the start,
+ * Esc and the end, so this only draws the second that the clock says.
+ */
+export function MentalReset() {
+  const dialogRef = useRef<HTMLDialogElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+
+  // A modal dialog covers the titlebar and the update banner, and nothing behind
+  // it can get the focus.
+  useEffect(() => {
+    const dialog = dialogRef.current
+    dialog?.showModal()
+
+    // The titlebar listens on `document`, where the Option key opens its menu.
+    const blockKey = (event: KeyboardEvent): void => event.stopPropagation()
+    window.addEventListener('keydown', blockKey, { capture: true })
+
+    return (): void => {
+      window.removeEventListener('keydown', blockKey, { capture: true })
+      dialog?.close()
+    }
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const context = canvas?.getContext('2d')
+    if (!canvas || !context) return
+
+    const controller = new AbortController()
+    const { signal } = controller
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    let start: number | null = null
+    let movedAt = -Infinity
+    let ending: Ending | null = null
+    let hasAskedForFrames = false
+
+    const loadStart = async (): Promise<void> => {
+      start = await getMentalResetStart()
+    }
+
+    const loadEnding = async (): Promise<void> => {
+      const { clientWidth: width, clientHeight: height } = canvas
+      let frames: WindowFrame[]
+      try {
+        frames = await getWindowFrames()
+      } catch (error) {
+        // macOS may report no display. The lines then become the edge of the page.
+        console.error('Failed to load the window frames:', error)
+        frames = [{ x: 0, y: 0, width, height }]
+      }
+      ending = planEnding(frames, width, height)
+    }
+
+    const handleMouseMove = (): void => {
+      if (start === null) return
+      const t = (Date.now() - start) / 1000
+      if (answersPointer(t)) movedAt = t
+    }
+
+    const draw = (): void => {
+      if (signal.aborted) return
+      requestAnimationFrame(draw)
+      // The screen stays black until Rust tells the start.
+      if (start === null) return
+
+      const t = (Date.now() - start) / 1000
+      if (t >= LINES_START && !hasAskedForFrames) {
+        hasAskedForFrames = true
+        loadEnding().catch(console.error)
+      }
+
+      const { clientWidth: width, clientHeight: height } = canvas
+      const scale = window.devicePixelRatio
+      // A new size also clears the canvas, so set it only after a real change.
+      if (
+        canvas.width !== Math.round(width * scale) ||
+        canvas.height !== Math.round(height * scale)
+      ) {
+        canvas.width = Math.round(width * scale)
+        canvas.height = Math.round(height * scale)
+      }
+      context.setTransform(scale, 0, 0, scale, 0, 0)
+      context.clearRect(0, 0, width, height)
+      const scene = sceneAt(t, {
+        width,
+        height,
+        movedAt,
+        isMotionReduced: reduceMotion.matches,
+        ending,
+      })
+      paint(context, scene, width)
+    }
+
+    loadStart().catch((error: unknown) => {
+      console.error('Failed to load the start of Mental Reset Mode:', error)
+    })
+    window.addEventListener('mousemove', handleMouseMove, { signal })
+    draw()
+
+    return (): void => {
+      controller.abort()
+    }
+  }, [])
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-label="Mental Reset Mode Active. Ends in 10 minutes. Press Esc to exit."
+      // Esc would close the dialog and show the page behind it. Rust ends the mode.
+      onCancel={(event) => event.preventDefault()}
+      // A modal dialog has a maximum size, a border, padding and a focus ring by default.
+      className="m-0 h-full max-h-none w-full max-w-none border-0 p-0 outline-none
+        cursor-none overflow-hidden bg-black"
+    >
+      <canvas ref={canvasRef} className="block size-full" />
+    </dialog>
+  )
+}

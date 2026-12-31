@@ -3,6 +3,44 @@ import { useEffect, useRef } from 'react'
 
 import { useVisualMode } from './use-visual-mode'
 
+interface Color {
+  r: number
+  g: number
+  b: number
+}
+
+/** A pair of WebGL constants for `texImage2D`. */
+interface Format {
+  internalFormat: number
+  format: number
+}
+
+/** A framebuffer with the texture that it draws into. */
+interface FBO {
+  texture: WebGLTexture
+  fbo: WebGLFramebuffer
+  width: number
+  height: number
+  texelSizeX: number
+  texelSizeY: number
+  /** Binds the texture to texture unit `id` and returns `id` for the uniform. */
+  attach(id: number): number
+}
+
+/** Two of the same size. A shader reads one and draws into the other, then they swap. */
+interface DoubleFBO {
+  width: number
+  height: number
+  texelSizeX: number
+  texelSizeY: number
+  read: FBO
+  write: FBO
+  swap(): void
+}
+
+/** The uniforms of one linked program, by their name in the shader. */
+type Uniforms = Record<string, WebGLUniformLocation | null>
+
 export default function SplashCursor({
   // Add whatever props you like for customization
   SIM_RESOLUTION = 128,
@@ -47,7 +85,7 @@ export default function SplashCursor({
       deltaY: number = 0
       down: boolean = false
       moved: boolean = false
-      color: { r: number; g: number; b: number } = { r: 0, g: 0, b: 0 }
+      color: Color = { r: 0, g: 0, b: 0 }
     }
 
     const config = {
@@ -76,25 +114,23 @@ export default function SplashCursor({
       config.SHADING = false
     }
 
-    function getWebGLContext(canvas) {
-      const params = {
+    function getWebGLContext(canvas: HTMLCanvasElement) {
+      const params: WebGLContextAttributes = {
         alpha: true,
         depth: false,
         stencil: false,
         antialias: false,
         preserveDrawingBuffer: false,
       }
-      let gl = canvas.getContext('webgl2', params)
-      const isWebGL2 = !!gl
-      if (!isWebGL2)
-        gl =
-          canvas.getContext('webgl', params) ||
-          canvas.getContext('experimental-webgl', params)
+      const gl2 = canvas.getContext('webgl2', params)
+      const gl: WebGLRenderingContext | null =
+        gl2 || canvas.getContext('webgl', params)
+      if (!gl) throw new Error('This system has no WebGL')
       let halfFloat
       let supportLinearFiltering
-      if (isWebGL2) {
-        gl.getExtension('EXT_color_buffer_float')
-        supportLinearFiltering = gl.getExtension('OES_texture_float_linear')
+      if (gl2) {
+        gl2.getExtension('EXT_color_buffer_float')
+        supportLinearFiltering = gl2.getExtension('OES_texture_float_linear')
       } else {
         halfFloat = gl.getExtension('OES_texture_half_float')
         supportLinearFiltering = gl.getExtension(
@@ -102,27 +138,30 @@ export default function SplashCursor({
         )
       }
       gl.clearColor(0.0, 0.0, 0.0, 1.0)
-      const halfFloatTexType = isWebGL2
-        ? gl.HALF_FLOAT
+      const halfFloatTexType = gl2
+        ? gl2.HALF_FLOAT
         : halfFloat && halfFloat.HALF_FLOAT_OES
+      if (!halfFloatTexType) throw new Error('WebGL has no half float textures')
       let formatRGBA
       let formatRG
       let formatR
 
-      if (isWebGL2) {
+      if (gl2) {
         formatRGBA = getSupportedFormat(
-          gl,
-          gl.RGBA16F,
-          gl.RGBA,
+          gl2,
+          gl2.RGBA16F,
+          gl2.RGBA,
           halfFloatTexType,
         )
-        formatRG = getSupportedFormat(gl, gl.RG16F, gl.RG, halfFloatTexType)
-        formatR = getSupportedFormat(gl, gl.R16F, gl.RED, halfFloatTexType)
+        formatRG = getSupportedFormat(gl2, gl2.RG16F, gl2.RG, halfFloatTexType)
+        formatR = getSupportedFormat(gl2, gl2.R16F, gl2.RED, halfFloatTexType)
       } else {
         formatRGBA = getSupportedFormat(gl, gl.RGBA, gl.RGBA, halfFloatTexType)
         formatRG = getSupportedFormat(gl, gl.RGBA, gl.RGBA, halfFloatTexType)
         formatR = getSupportedFormat(gl, gl.RGBA, gl.RGBA, halfFloatTexType)
       }
+      if (!formatRGBA || !formatRG || !formatR)
+        throw new Error('WebGL cannot draw into half float textures')
 
       return {
         gl,
@@ -136,8 +175,15 @@ export default function SplashCursor({
       }
     }
 
-    function getSupportedFormat(gl, internalFormat, format, type) {
+    function getSupportedFormat(
+      gl: WebGLRenderingContext | WebGL2RenderingContext,
+      internalFormat: number,
+      format: number,
+      type: number,
+    ): Format | null {
       if (!supportRenderTextureFormat(gl, internalFormat, format, type)) {
+        // Only WebGL 2 has the formats below.
+        if (!('R16F' in gl)) return null
         switch (internalFormat) {
           case gl.R16F:
             return getSupportedFormat(gl, gl.RG16F, gl.RG, type)
@@ -153,7 +199,12 @@ export default function SplashCursor({
       }
     }
 
-    function supportRenderTextureFormat(gl, internalFormat, format, type) {
+    function supportRenderTextureFormat(
+      gl: WebGLRenderingContext,
+      internalFormat: number,
+      format: number,
+      type: number,
+    ) {
       const texture = gl.createTexture()
       gl.bindTexture(gl.TEXTURE_2D, texture)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
@@ -185,20 +236,21 @@ export default function SplashCursor({
     }
 
     class Material {
-      vertexShader: any
+      vertexShader: WebGLShader
       fragmentShaderSource: string
-      programs: any[] = []
-      activeProgram: any = null
-      uniforms: any = {}
+      /** One program per set of keywords. The index is the hash of the keywords. */
+      programs: (WebGLProgram | undefined)[] = []
+      activeProgram: WebGLProgram | null = null
+      uniforms: Uniforms = {}
 
-      constructor(vertexShader: any, fragmentShaderSource: string) {
+      constructor(vertexShader: WebGLShader, fragmentShaderSource: string) {
         this.vertexShader = vertexShader
         this.fragmentShaderSource = fragmentShaderSource
         this.programs = []
         this.activeProgram = null
-        this.uniforms = []
+        this.uniforms = {}
       }
-      setKeywords(keywords): void {
+      setKeywords(keywords: string[]): void {
         let hash = 0
         for (let i = 0; i < keywords.length; i++) hash += hashCode(keywords[i])
         let program = this.programs[hash]
@@ -221,10 +273,10 @@ export default function SplashCursor({
     }
 
     class Program {
-      uniforms: any = {}
-      program: any
+      uniforms: Uniforms = {}
+      program: WebGLProgram
 
-      constructor(vertexShader: any, fragmentShader: any) {
+      constructor(vertexShader: WebGLShader, fragmentShader: WebGLShader) {
         this.uniforms = {}
         this.program = createProgram(vertexShader, fragmentShader)
         this.uniforms = getUniforms(this.program)
@@ -234,7 +286,10 @@ export default function SplashCursor({
       }
     }
 
-    function createProgram(vertexShader, fragmentShader) {
+    function createProgram(
+      vertexShader: WebGLShader,
+      fragmentShader: WebGLShader,
+    ) {
       const program = gl.createProgram()
       gl.attachShader(program, vertexShader)
       gl.attachShader(program, fragmentShader)
@@ -244,11 +299,12 @@ export default function SplashCursor({
       return program
     }
 
-    function getUniforms(program: any) {
-      const uniforms: any = {}
+    function getUniforms(program: WebGLProgram) {
+      const uniforms: Uniforms = {}
       const uniformCount = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS)
       for (let i = 0; i < uniformCount; i++) {
-        const uniformName = gl.getActiveUniform(program, i).name
+        // `null` only for an index past ACTIVE_UNIFORMS.
+        const uniformName = gl.getActiveUniform(program, i)!.name
         uniforms[uniformName] = gl.getUniformLocation(program, uniformName)
       }
       return uniforms
@@ -257,6 +313,7 @@ export default function SplashCursor({
     function compileShader(type: number, source: string, keywords?: string[]) {
       source = addKeywords(source, keywords)
       const shader = gl.createShader(type)
+      if (!shader) throw new Error('WebGL cannot create a shader')
       gl.shaderSource(shader, source)
       gl.compileShader(shader)
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
@@ -264,7 +321,7 @@ export default function SplashCursor({
       return shader
     }
 
-    function addKeywords(source, keywords) {
+    function addKeywords(source: string, keywords?: string[]) {
       if (!keywords) return source
       let keywordsString = ''
       keywords.forEach((keyword) => {
@@ -360,6 +417,10 @@ export default function SplashCursor({
               float diffuse = clamp(dot(n, l) + 0.7, 0.7, 1.0);
               c *= diffuse;
           #endif
+
+          // The light of the picture blended over itself. Without it, the fluid is half as bright.
+          c = min(c, vec3(1.0));
+          c *= 2.0 - max(c.r, max(c.g, c.b));
 
           float a = max(c.r, max(c.g, c.b));
           gl_FragColor = vec4(c, a);
@@ -583,7 +644,7 @@ export default function SplashCursor({
       )
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
       gl.enableVertexAttribArray(0)
-      return (target, clear = false): void => {
+      return (target: FBO | null, clear = false): void => {
         if (target == null) {
           gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
           gl.bindFramebuffer(gl.FRAMEBUFFER, null)
@@ -599,7 +660,12 @@ export default function SplashCursor({
       }
     })()
 
-    let dye, velocity, divergence, curl, pressure
+    // `initFramebuffers` sets these before the first frame and before any listener.
+    let dye!: DoubleFBO
+    let velocity!: DoubleFBO
+    let divergence!: FBO
+    let curl!: FBO
+    let pressure!: DoubleFBO
 
     const copyProgram = new Program(baseVertexShader, copyShader)
     const clearProgram = new Program(baseVertexShader, clearShader)
@@ -691,7 +757,14 @@ export default function SplashCursor({
       )
     }
 
-    function createFBO(w, h, internalFormat, format, type, param) {
+    function createFBO(
+      w: number,
+      h: number,
+      internalFormat: number,
+      format: number,
+      type: number,
+      param: number,
+    ): FBO {
       gl.activeTexture(gl.TEXTURE0)
       const texture = gl.createTexture()
       gl.bindTexture(gl.TEXTURE_2D, texture)
@@ -740,7 +813,14 @@ export default function SplashCursor({
       }
     }
 
-    function createDoubleFBO(w, h, internalFormat, format, type, param) {
+    function createDoubleFBO(
+      w: number,
+      h: number,
+      internalFormat: number,
+      format: number,
+      type: number,
+      param: number,
+    ): DoubleFBO {
       let fbo1 = createFBO(w, h, internalFormat, format, type, param)
       let fbo2 = createFBO(w, h, internalFormat, format, type, param)
       return {
@@ -768,7 +848,15 @@ export default function SplashCursor({
       }
     }
 
-    function resizeFBO(target, w, h, internalFormat, format, type, param) {
+    function resizeFBO(
+      target: FBO,
+      w: number,
+      h: number,
+      internalFormat: number,
+      format: number,
+      type: number,
+      param: number,
+    ) {
       const newFBO = createFBO(w, h, internalFormat, format, type, param)
       copyProgram.bind()
       gl.uniform1i(copyProgram.uniforms.uTexture, target.attach(0))
@@ -777,13 +865,13 @@ export default function SplashCursor({
     }
 
     function resizeDoubleFBO(
-      target,
-      w,
-      h,
-      internalFormat,
-      format,
-      type,
-      param,
+      target: DoubleFBO,
+      w: number,
+      h: number,
+      internalFormat: number,
+      format: number,
+      type: number,
+      param: number,
     ) {
       if (target.width === w && target.height === h) return target
       target.read = resizeFBO(
@@ -845,7 +933,7 @@ export default function SplashCursor({
       return false
     }
 
-    function updateColors(dt): void {
+    function updateColors(dt: number): void {
       colorUpdateTimer += dt * config.COLOR_UPDATE_SPEED
       if (colorUpdateTimer >= 1) {
         colorUpdateTimer = wrap(colorUpdateTimer, 0, 1)
@@ -864,32 +952,13 @@ export default function SplashCursor({
       })
     }
 
-    function step(dt): void {
-      gl.disable(gl.BLEND)
-      // Curl
-      curlProgram.bind()
-      gl.uniform2f(
-        curlProgram.uniforms.texelSize,
-        velocity.texelSizeX,
-        velocity.texelSizeY,
-      )
-      gl.uniform1i(curlProgram.uniforms.uVelocity, velocity.read.attach(0))
-      blit(curl)
-
-      // Vorticity
-      vorticityProgram.bind()
-      gl.uniform2f(
-        vorticityProgram.uniforms.texelSize,
-        velocity.texelSizeX,
-        velocity.texelSizeY,
-      )
-      gl.uniform1i(vorticityProgram.uniforms.uVelocity, velocity.read.attach(0))
-      gl.uniform1i(vorticityProgram.uniforms.uCurl, curl.attach(1))
-      gl.uniform1f(vorticityProgram.uniforms.curl, config.CURL)
-      gl.uniform1f(vorticityProgram.uniforms.dt, dt)
-      blit(velocity.write)
-      velocity.swap()
-
+    /**
+     * Removes the part of the velocity that would press the fluid together.
+     *
+     * `step` calls it twice per frame, before and after the advection. With one
+     * call, the swirls get another shape.
+     */
+    function removeDivergence(): void {
       // Divergence
       divergenceProgram.bind()
       gl.uniform2f(
@@ -944,6 +1013,35 @@ export default function SplashCursor({
       )
       blit(velocity.write)
       velocity.swap()
+    }
+
+    function step(dt: number): void {
+      gl.disable(gl.BLEND)
+      // Curl
+      curlProgram.bind()
+      gl.uniform2f(
+        curlProgram.uniforms.texelSize,
+        velocity.texelSizeX,
+        velocity.texelSizeY,
+      )
+      gl.uniform1i(curlProgram.uniforms.uVelocity, velocity.read.attach(0))
+      blit(curl)
+
+      // Vorticity
+      vorticityProgram.bind()
+      gl.uniform2f(
+        vorticityProgram.uniforms.texelSize,
+        velocity.texelSizeX,
+        velocity.texelSizeY,
+      )
+      gl.uniform1i(vorticityProgram.uniforms.uVelocity, velocity.read.attach(0))
+      gl.uniform1i(vorticityProgram.uniforms.uCurl, curl.attach(1))
+      gl.uniform1f(vorticityProgram.uniforms.curl, config.CURL)
+      gl.uniform1f(vorticityProgram.uniforms.dt, dt)
+      blit(velocity.write)
+      velocity.swap()
+
+      removeDivergence()
 
       // Advection
       advectionProgram.bind()
@@ -983,15 +1081,18 @@ export default function SplashCursor({
       )
       blit(dye.write)
       dye.swap()
+
+      // The advection brings new divergence into the velocity.
+      removeDivergence()
     }
 
-    function render(target): void {
+    function render(target: FBO | null): void {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.enable(gl.BLEND)
       drawDisplay(target)
     }
 
-    function drawDisplay(target): void {
+    function drawDisplay(target: FBO | null): void {
       const width = target == null ? gl.drawingBufferWidth : target.width
       const height = target == null ? gl.drawingBufferHeight : target.height
       displayMaterial.bind()
@@ -1005,13 +1106,13 @@ export default function SplashCursor({
       blit(target)
     }
 
-    function splatPointer(pointer): void {
+    function splatPointer(pointer: PointerPrototype): void {
       const dx = pointer.deltaX * config.SPLAT_FORCE
       const dy = pointer.deltaY * config.SPLAT_FORCE
       splat(pointer.texcoordX, pointer.texcoordY, dx, dy, pointer.color)
     }
 
-    function clickSplat(pointer): void {
+    function clickSplat(pointer: PointerPrototype): void {
       const color = generateColor()
       color.r *= 10.0
       color.g *= 10.0
@@ -1021,7 +1122,13 @@ export default function SplashCursor({
       splat(pointer.texcoordX, pointer.texcoordY, dx, dy, color)
     }
 
-    function splat(x, y, dx, dy, color): void {
+    function splat(
+      x: number,
+      y: number,
+      dx: number,
+      dy: number,
+      color: Color,
+    ): void {
       splatProgram.bind()
       gl.uniform1i(splatProgram.uniforms.uTarget, velocity.read.attach(0))
       gl.uniform1f(
@@ -1043,13 +1150,18 @@ export default function SplashCursor({
       dye.swap()
     }
 
-    function correctRadius(radius) {
+    function correctRadius(radius: number) {
       const aspectRatio = canvas!.width / canvas!.height
       if (aspectRatio > 1) radius *= aspectRatio
       return radius
     }
 
-    function updatePointerDownData(pointer, id, posX, posY): void {
+    function updatePointerDownData(
+      pointer: PointerPrototype,
+      id: number,
+      posX: number,
+      posY: number,
+    ): void {
       pointer.id = id
       pointer.down = true
       pointer.moved = false
@@ -1062,7 +1174,12 @@ export default function SplashCursor({
       pointer.color = generateColor()
     }
 
-    function updatePointerMoveData(pointer, posX, posY, color): void {
+    function updatePointerMoveData(
+      pointer: PointerPrototype,
+      posX: number,
+      posY: number,
+      color: Color,
+    ): void {
       pointer.prevTexcoordX = pointer.texcoordX
       pointer.prevTexcoordY = pointer.texcoordY
       pointer.texcoordX = posX / canvas!.width
@@ -1074,23 +1191,23 @@ export default function SplashCursor({
       pointer.color = color
     }
 
-    function updatePointerUpData(pointer): void {
+    function updatePointerUpData(pointer: PointerPrototype): void {
       pointer.down = false
     }
 
-    function correctDeltaX(delta) {
+    function correctDeltaX(delta: number) {
       const aspectRatio = canvas!.width / canvas!.height
       if (aspectRatio < 1) delta *= aspectRatio
       return delta
     }
 
-    function correctDeltaY(delta) {
+    function correctDeltaY(delta: number) {
       const aspectRatio = canvas!.width / canvas!.height
       if (aspectRatio > 1) delta /= aspectRatio
       return delta
     }
 
-    function generateColor() {
+    function generateColor(): Color {
       const c = HSVtoRGB(Math.random(), 1.0, 1.0)
       c.r *= 0.15
       c.g *= 0.15
@@ -1098,8 +1215,10 @@ export default function SplashCursor({
       return c
     }
 
-    function HSVtoRGB(h: number, s: number, v: number) {
-      let r, g, b
+    function HSVtoRGB(h: number, s: number, v: number): Color {
+      let r = 0
+      let g = 0
+      let b = 0
       const i = Math.floor(h * 6)
       const f = h * 6 - i
       const p = v * (1 - s)
@@ -1142,13 +1261,13 @@ export default function SplashCursor({
       return { r, g, b }
     }
 
-    function wrap(value, min, max) {
+    function wrap(value: number, min: number, max: number) {
       const range = max - min
       if (range === 0) return min
       return ((value - min) % range) + min
     }
 
-    function getResolution(resolution) {
+    function getResolution(resolution: number) {
       let aspectRatio = gl.drawingBufferWidth / gl.drawingBufferHeight
       if (aspectRatio < 1) aspectRatio = 1.0 / aspectRatio
       const min = Math.round(resolution)
@@ -1158,12 +1277,12 @@ export default function SplashCursor({
       else return { width: min, height: max }
     }
 
-    function scaleByPixelRatio(input) {
+    function scaleByPixelRatio(input: number) {
       const pixelRatio = window.devicePixelRatio || 1
       return Math.floor(input * pixelRatio)
     }
 
-    function hashCode(s) {
+    function hashCode(s: string) {
       if (s.length === 0) return 0
       let hash = 0
       for (let i = 0; i < s.length; i++) {
@@ -1173,7 +1292,7 @@ export default function SplashCursor({
       return hash
     }
 
-    const handleMouseDown = (e): void => {
+    const handleMouseDown = (e: MouseEvent): void => {
       if (visualModeRef.current !== 'default') return // Skip events in non-default modes
       const pointer = pointers[0]
       const posX = scaleByPixelRatio(e.clientX)
@@ -1184,6 +1303,7 @@ export default function SplashCursor({
 
     window.addEventListener('mousedown', handleMouseDown, { signal })
 
+    // Gives the pointer its first color and position. The fluid follows from the next move on.
     document.body.addEventListener(
       'mousemove',
       function handleFirstMouseMove(e) {
@@ -1192,14 +1312,13 @@ export default function SplashCursor({
         const posX = scaleByPixelRatio(e.clientX)
         const posY = scaleByPixelRatio(e.clientY)
         const color = generateColor()
-        updateFrame() // start animation loop
         updatePointerMoveData(pointer, posX, posY, color)
         document.body.removeEventListener('mousemove', handleFirstMouseMove)
       },
       { signal },
     )
 
-    const handleMouseMove = (e): void => {
+    const handleMouseMove = (e: MouseEvent): void => {
       if (visualModeRef.current !== 'default') return // Skip events in non-default modes
       const pointer = pointers[0]
       const posX = scaleByPixelRatio(e.clientX)
@@ -1210,24 +1329,7 @@ export default function SplashCursor({
 
     window.addEventListener('mousemove', handleMouseMove, { signal })
 
-    document.body.addEventListener(
-      'touchstart',
-      function handleFirstTouchStart(e) {
-        if (visualModeRef.current !== 'default') return // Skip events in non-default modes
-        const touches = e.targetTouches
-        const pointer = pointers[0]
-        for (let i = 0; i < touches.length; i++) {
-          const posX = scaleByPixelRatio(touches[i].clientX)
-          const posY = scaleByPixelRatio(touches[i].clientY)
-          updateFrame() // start animation loop
-          updatePointerDownData(pointer, touches[i].identifier, posX, posY)
-        }
-        document.body.removeEventListener('touchstart', handleFirstTouchStart)
-      },
-      { signal },
-    )
-
-    const handleTouchStart = (e): void => {
+    const handleTouchStart = (e: TouchEvent): void => {
       if (visualModeRef.current !== 'default') return // Skip events in non-default modes
       const touches = e.targetTouches
       const pointer = pointers[0]
@@ -1240,7 +1342,7 @@ export default function SplashCursor({
 
     window.addEventListener('touchstart', handleTouchStart, { signal })
 
-    const handleTouchMove = (e): void => {
+    const handleTouchMove = (e: TouchEvent): void => {
       if (visualModeRef.current !== 'default') return // Skip events in non-default modes
       const touches = e.targetTouches
       const pointer = pointers[0]
@@ -1253,7 +1355,7 @@ export default function SplashCursor({
 
     window.addEventListener('touchmove', handleTouchMove, { signal })
 
-    const handleTouchEnd = (e): void => {
+    const handleTouchEnd = (e: TouchEvent): void => {
       if (visualModeRef.current !== 'default') return // Skip events in non-default modes
       const touches = e.changedTouches
       const pointer = pointers[0]

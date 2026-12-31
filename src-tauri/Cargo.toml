@@ -17,7 +17,7 @@ tauri-build = { version = "2.8", features = [] }
 block2 = "0.6"
 log = "0.4"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "objc2-core-foundation", "NSEvent", "NSResponder", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "objc2-core-foundation", "NSCursor", "NSEvent", "NSResponder", "NSWindow"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGGeometry", "CGWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "bitflags", "NSError", "NSObject", "NSProcessInfo", "NSString"] }

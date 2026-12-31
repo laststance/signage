@@ -88,7 +88,7 @@ impl DockIcon {
 /// sees an empty frame.
 pub fn create_main(app: &AppHandle) -> tauri::Result<()> {
     let shown = AtomicBool::new(false);
-    WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
+    let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
         .title("Signage")
         .inner_size(900.0, 670.0)
         .title_bar_style(TitleBarStyle::Overlay)
@@ -101,11 +101,13 @@ pub fn create_main(app: &AppHandle) -> tauri::Result<()> {
             if payload.event() == tauri::webview::PageLoadEvent::Finished
                 && !shown.swap(true, Ordering::Relaxed)
             {
-                log_if_failed("maximize Signage", window.maximize());
                 bring_to_front(&window);
             }
         })
         .build()?;
+    // Not after the page load: Mental Reset Mode can start before that, and it
+    // goes back to the size the window has now.
+    log_if_failed("maximize Signage", window.maximize());
     Ok(())
 }
 

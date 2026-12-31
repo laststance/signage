@@ -18,7 +18,8 @@ use objc2::{
     runtime::{AnyObject, NSObjectProtocol, ProtocolObject},
 };
 use objc2_app_kit::{
-    NSEvent, NSEventMask, NSEventModifierFlags, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSCursor, NSEvent, NSEventMask, NSEventModifierFlags, NSWindowCollectionBehavior,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 use tauri::{AppHandle, Manager, Webview, WebviewWindow};
@@ -321,6 +322,9 @@ fn cover_screen(app: &AppHandle, run: Run) {
     let started = SystemTime::now() - skipped_time();
     with_state(app, |state| state.begin(run, started));
     visual_mode::set(app, VisualMode::MentalReset);
+    // The page hides the cursor, but WebKit applies that only after a movement. A
+    // cursor that rests where the menu was would stay on the black screen.
+    NSCursor::setHiddenUntilMouseMoves(true);
     look_at_clock(app, run);
 }
 

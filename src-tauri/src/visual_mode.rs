@@ -16,16 +16,19 @@ pub enum VisualMode {
     Default,
     /// A black screen.
     BlackMirror,
+    /// A 10-minute break that ends by itself. `mental_reset.rs` starts and ends it.
+    MentalReset,
 }
 
 impl VisualMode {
-    pub const ALL: [Self; 2] = [Self::Default, Self::BlackMirror];
+    pub const ALL: [Self; 3] = [Self::Default, Self::BlackMirror, Self::MentalReset];
 
     /// Returns the menu item text. Called by `menu.rs`.
     pub fn label(self) -> &'static str {
         match self {
             Self::Default => "Default Mode",
             Self::BlackMirror => "Black Mirror Mode",
+            Self::MentalReset => "Mental Reset Mode",
         }
     }
 }
@@ -37,7 +40,8 @@ pub fn current(app: &AppHandle) -> VisualMode {
 
 /// Changes the mode, both menus and the canvas together.
 ///
-/// Called when the user picks a mode in the app menu or the menu bar menu.
+/// Called when the user picks a mode in the app menu or the menu bar menu, and
+/// when Mental Reset Mode starts and ends.
 pub fn set(app: &AppHandle, mode: VisualMode) {
     *app.state::<Mutex<VisualMode>>().lock().unwrap() = mode;
     menu::check_visual_mode(app, mode);
@@ -55,7 +59,7 @@ mod tests {
     fn the_canvas_receives_the_mode_names_it_knows() {
         assert_eq!(
             serde_json::to_string(&VisualMode::ALL).unwrap(),
-            r#"["default","blackmirror"]"#
+            r#"["default","blackmirror","mentalreset"]"#
         );
     }
 }

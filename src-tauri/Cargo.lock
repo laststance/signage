@@ -3129,6 +3129,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "signage"
 version = "0.0.0"
 dependencies = [
+ "block2",
  "log",
  "objc2",
  "objc2-app-kit",

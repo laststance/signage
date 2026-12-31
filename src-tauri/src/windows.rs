@@ -8,13 +8,14 @@ use std::{
     time::Duration,
 };
 
+use objc2::rc::Retained;
 use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
 use tauri::{
     window::Color, ActivationPolicy, AppHandle, LogicalPosition, Manager, TitleBarStyle,
     WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
 };
 
-use crate::menu;
+use crate::{mental_reset, menu};
 
 pub const MAIN_WINDOW: &str = "main";
 const SETTINGS_WINDOW: &str = "settings";
@@ -134,38 +135,58 @@ pub fn open_settings(app: &AppHandle) {
         }
     })
     .build()
-    .and_then(|window| block_full_screen(&window));
+    .and_then(|window| block_full_screen(&window).map(drop));
     log_if_failed("open Settings", window);
+}
+
+/// Closes Settings when it is open.
+///
+/// Called by [`toggle_main`] and when Mental Reset Mode starts, so one Signage
+/// window is left.
+pub fn close_settings(app: &AppHandle) {
+    if let Some(settings) = app.get_webview_window(SETTINGS_WINDOW) {
+        log_if_failed("close Settings", settings.close());
+    }
 }
 
 /// Turns off full screen for one window. macOS then disables its menu item too.
 ///
 /// Tauri has no setting for this. `maximizable(false)` only disables the button.
-fn block_full_screen(window: &WebviewWindow) -> tauri::Result<()> {
+/// Called for Settings, and for the main window during Mental Reset Mode.
+///
+/// Returns the old behavior, for a window that gets full screen back later.
+pub fn block_full_screen(window: &WebviewWindow) -> tauri::Result<NSWindowCollectionBehavior> {
+    let ns_window = ns_window(window)?;
+    let old_behavior = ns_window.collectionBehavior();
+    ns_window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenNone);
+    Ok(old_behavior)
+}
+
+/// Returns the AppKit window, for calls that Tauri does not have.
+///
+/// Call this on the main thread only. Menu events, window events and commands
+/// without `async` run there.
+pub fn ns_window(window: &WebviewWindow) -> tauri::Result<Retained<NSWindow>> {
     let ns_window = window.ns_window()?.cast::<NSWindow>();
-    // SAFETY: Tauri returns the live NSWindow of this window. Menu events, the
-    // only callers, run on the main thread.
-    unsafe { &*ns_window }.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenNone);
-    Ok(())
+    // SAFETY: Tauri returns the live NSWindow of this window.
+    unsafe { Retained::retain(ns_window) }.ok_or(tauri::Error::WindowNotFound)
 }
 
 /// Hides Signage when it has focus and brings it to the front otherwise.
 ///
 /// Called by the global shortcut and by **Toggle Signage** in both native menus.
-/// It also closes Settings, so one Signage window is left.
+/// It also closes Settings. Hiding ends Mental Reset Mode.
 pub fn toggle_main(app: &AppHandle) {
     let Some(main) = app.get_webview_window(MAIN_WINDOW) else {
         return;
     };
     // Read this first, because closing Settings can move the focus.
     let is_focused = main.is_focused().unwrap_or(false);
-    if let Some(settings) = app.get_webview_window(SETTINGS_WINDOW) {
-        log_if_failed("close Settings", settings.close());
-    }
-    if is_focused {
-        log_if_failed("hide Signage", main.hide());
-    } else {
+    close_settings(app);
+    if !is_focused {
         bring_to_front(&main);
+    } else if !mental_reset::finish(app) {
+        log_if_failed("hide Signage", main.hide());
     }
 }
 
@@ -182,30 +203,42 @@ pub fn on_reopen(app: &AppHandle) {
 }
 
 /// Shows a hidden, minimized or covered window and gives it focus.
-fn bring_to_front(window: &WebviewWindow) {
-    let app = window.app_handle();
+pub fn bring_to_front(window: &WebviewWindow) {
+    let shown = window.clone();
+    behind_dock_icon(window.app_handle(), move |_| show_and_focus(&shown));
+}
+
+/// Brings the Dock icon back and then runs `show` on the main thread.
+///
+/// Called by [`bring_to_front`], and when Mental Reset Mode starts. That start
+/// can end while it waits here, so it decides in `show` if a window still shows.
+///
+/// * `show` - Calls [`show_and_focus`].
+pub fn behind_dock_icon(app: &AppHandle, show: impl FnOnce(&AppHandle) + Send + 'static) {
     let change = dock_icon(app, DockIcon::reveal);
     apply_dock_icon(app, change);
 
     // Tauri queues the Dock icon change, so the window has to queue behind it.
-    let window = window.clone();
-    on_main_thread_after(app, Duration::ZERO, move |app| {
-        // The user may have hidden the whole app with Cmd+H.
-        log_if_failed("show Signage", app.show());
-        // Showing a minimized window does not restore it.
-        if window.is_minimized().unwrap_or(false) {
-            log_if_failed("restore a window", window.unminimize());
-        }
-        log_if_failed("show a window", window.show());
-        log_if_failed("focus a window", window.set_focus());
-    });
+    on_main_thread_after(app, Duration::ZERO, show);
     // macOS can refuse the focus, for example at login. Then no window loses it
     // later, and nothing else would hide the Dock icon again.
     on_main_thread_after(app, FOCUS_TIMEOUT, sync_dock_icon);
 }
 
+/// Shows a window at once. Only for the task that [`behind_dock_icon`] runs.
+pub fn show_and_focus(window: &WebviewWindow) {
+    // The user may have hidden the whole app with Cmd+H.
+    log_if_failed("show Signage", window.app_handle().show());
+    // Showing a minimized window does not restore it.
+    if window.is_minimized().unwrap_or(false) {
+        log_if_failed("restore a window", window.unminimize());
+    }
+    log_if_failed("show a window", window.show());
+    log_if_failed("focus a window", window.set_focus());
+}
+
 /// Runs `task` on the main thread after `delay`, behind the waiting events.
-fn on_main_thread_after(
+pub fn on_main_thread_after(
     app: &AppHandle,
     delay: Duration,
     task: impl FnOnce(&AppHandle) + Send + 'static,
@@ -229,7 +262,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         // Closing would destroy the window, and the shortcut could not bring it back.
         WindowEvent::CloseRequested { api, .. } if window.label() == MAIN_WINDOW => {
             api.prevent_close();
-            log_if_failed("hide Signage", window.hide());
+            if !mental_reset::finish(app) {
+                log_if_failed("hide Signage", window.hide());
+            }
         }
         WindowEvent::Focused(true) => sync_dock_icon(app),
         // The other Signage window may get focus next, so look after that.
@@ -277,7 +312,7 @@ fn any_window_focused(app: &AppHandle) -> bool {
 }
 
 /// Logs a failed window call. None of them may stop the app.
-fn log_if_failed(what: &str, result: tauri::Result<()>) {
+pub fn log_if_failed(what: &str, result: tauri::Result<()>) {
     if let Err(error) = result {
         log::error!("Failed to {what}: {error}");
     }

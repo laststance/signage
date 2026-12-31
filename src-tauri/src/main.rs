@@ -4,6 +4,7 @@ mod app_bundle;
 mod commands;
 mod events;
 mod login_item;
+mod mental_reset;
 mod menu;
 mod settings;
 mod shortcuts;
@@ -46,6 +47,7 @@ fn main() {
             commands::change_shortcut,
             commands::reset_shortcut,
             commands::get_visual_mode,
+            commands::get_mental_reset_start,
             commands::run_action,
             commands::check_for_updates,
             commands::install_update,
@@ -74,6 +76,7 @@ fn setup(app: &App) -> tauri::Result<()> {
 
     app.manage(Mutex::new(settings));
     app.manage(Mutex::new(visual_mode::VisualMode::default()));
+    app.manage(Mutex::new(mental_reset::MentalReset::default()));
     app.manage(Mutex::new(windows::DockIcon::new(saved.hide_app_icon)));
     app.manage(updater::SharedState::default());
     app.manage(shortcuts::ActiveShortcut::default());

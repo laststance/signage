@@ -3,7 +3,7 @@
 use tauri::{AppHandle, WebviewWindow};
 
 use crate::{
-    login_item, menu,
+    login_item, mental_reset, menu,
     settings::{with_store, Settings},
     shortcuts, tray, updater, visual_mode,
     visual_mode::VisualMode,
@@ -83,6 +83,15 @@ pub fn reset_shortcut(app: AppHandle) -> bool {
 #[tauri::command]
 pub fn get_visual_mode(app: AppHandle) -> VisualMode {
     visual_mode::current(&app)
+}
+
+/// Tells the canvas when Mental Reset Mode started, in milliseconds since 1970.
+///
+/// The canvas asks each time it mounts, also after a reload. Returns `None`
+/// (`null` in the page) when the mode is not running.
+#[tauri::command]
+pub fn get_mental_reset_start(app: AppHandle) -> Option<u64> {
+    mental_reset::start_ms(&app)
 }
 
 /// Runs an item of the HTML titlebar menu on the window that shows it.

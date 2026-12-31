@@ -42,6 +42,7 @@ pnpm build:unpack                                               # Build unsigned
    - [main.rs](src-tauri/src/main.rs): start, plugins and the command list
    - [windows.rs](src-tauri/src/windows.rs): main window, Settings window, Dock icon
    - [menu.rs](src-tauri/src/menu.rs), [tray.rs](src-tauri/src/tray.rs): app menu and menu bar icon
+   - [mental_reset.rs](src-tauri/src/mental_reset.rs), [window_frames.rs](src-tauri/src/window_frames.rs): Mental Reset Mode
    - [shortcuts.rs](src-tauri/src/shortcuts.rs): global shortcut
    - [settings.rs](src-tauri/src/settings.rs): `settings.json`, with the import from 1.x
    - [login_item.rs](src-tauri/src/login_item.rs): Start at Login
@@ -72,13 +73,23 @@ A key architectural feature is the visual mode toggle:
 
 - **Default Mode**: User-controlled interaction (mouse/touch)
 - **Black Mirror Mode**: Black screen
+- **Mental Reset Mode**: 10-minute break that ends by itself, see [Mental Reset Mode](#mental-reset-mode)
 
 **Flow**:
 
 1. Selection in the app menu or the menu bar menu ([src-tauri/src/menu.rs](src-tauri/src/menu.rs))
 2. `visual_mode::set` stores the mode, checks the item in both menus and sends `visual-mode-changed` to the main window
 3. [app/components/ui/use-visual-mode.ts](app/components/ui/use-visual-mode.ts) listens, and asks for the current mode after a reload
-4. [app/components/ui/splash-cursor.tsx](app/components/ui/splash-cursor.tsx) adjusts its behavior
+4. [app/components/App.tsx](app/components/App.tsx) shows `MentalReset` in Mental Reset Mode and `SplashCursor` in the other two, and [app/components/ui/splash-cursor.tsx](app/components/ui/splash-cursor.tsx) adjusts its behavior
+
+### Mental Reset Mode
+
+Rust owns the start, the clock, Esc and the end ([src-tauri/src/mental_reset.rs](src-tauri/src/mental_reset.rs)). The page only draws, so Esc and the end work even if the page fails.
+
+- [app/components/ui/mental-reset-timeline.ts](app/components/ui/mental-reset-timeline.ts) says what shows at each second. It has no clock, so its tests are plain function calls.
+- At the end, the lines between the stars become the frames of the windows behind Signage. [src-tauri/src/window_frames.rs](src-tauri/src/window_frames.rs) reads only their position, size, layer, opacity and process ID. Never read the titles: they need the Screen Recording permission.
+- `set_simple_fullscreen` takes the keyboard away from the page, so `Webview::set_focus` must follow each call.
+- Debug builds start at a later second with `SIGNAGE_MENTAL_RESET_START=590`, so a check of the end does not take 10 minutes.
 
 ### Dock Icon
 

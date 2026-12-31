@@ -43,7 +43,7 @@ pnpm build:unpack                                               # Build unsigned
    - [windows.rs](src-tauri/src/windows.rs): main window, Settings window, Dock icon
    - [menu.rs](src-tauri/src/menu.rs), [tray.rs](src-tauri/src/tray.rs): app menu and menu bar icon
    - [mental_reset.rs](src-tauri/src/mental_reset.rs), [window_frames.rs](src-tauri/src/window_frames.rs): Mental Reset Mode
-   - [shortcuts.rs](src-tauri/src/shortcuts.rs): global shortcut
+   - [shortcuts.rs](src-tauri/src/shortcuts.rs), [keyboard_layout.rs](src-tauri/src/keyboard_layout.rs): global shortcut and the letter printed on its key
    - [settings.rs](src-tauri/src/settings.rs): `settings.json`, with the import from 1.x
    - [login_item.rs](src-tauri/src/login_item.rs): Start at Login
    - [updater.rs](src-tauri/src/updater.rs): automatic updates

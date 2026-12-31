@@ -97,6 +97,18 @@ export const setStartAtLogin = async (start: boolean): Promise<void> =>
   invoke('set_start_at_login', { start })
 
 /**
+ * Asks how a shortcut looks on the current keyboard layout, such as `⌘ ⇧ Z`.
+ *
+ * A saved letter names a key by its place on a US keyboard, and only macOS knows
+ * what is printed there. Called by `ShortcutInput` and `useShortcutLabel`.
+ *
+ * @returns `null` when Signage cannot use the shortcut.
+ */
+export const describeShortcut = async (
+  shortcut: string,
+): Promise<string | null> => invoke('describe_shortcut', { shortcut })
+
+/**
  * Saves a new global shortcut. Called by **Save Changes** in Settings.
  *
  * @returns `false` when the shortcut is not usable. The old one then stays.

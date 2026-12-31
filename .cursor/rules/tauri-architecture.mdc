@@ -1,0 +1,56 @@
+---
+description: alwaysApply: Tauri Architecture & IPC
+globs:
+alwaysApply: true
+---
+# Tauri Architecture & IPC
+
+This application has a Rust core and React pages that run in the WebKit of macOS.
+
+## 🏗️ Process Architecture
+
+### Rust Core
+- **Entry Point**: [src-tauri/src/main.rs](mdc:src-tauri/src/main.rs)
+- **Purpose**: Windows, menus, global shortcut, settings, login item, updates
+
+### Pages
+- **Entry Points**: [app/renderer.tsx](mdc:app/renderer.tsx) (main window), [app/settings-renderer.tsx](mdc:app/settings-renderer.tsx) (Settings window)
+- **Restrictions**: No file system or OS access. They call the Rust core.
+
+## 🔐 IPC Communication
+
+[app/lib/desktop.ts](mdc:app/lib/desktop.ts) has one typed function per command and `subscribe` for events. Do not call `invoke` or `listen` anywhere else.
+
+### Call a Command (Page → Rust)
+```typescript
+const isSaved = await changeShortcut('F6')
+```
+
+### Listen to an Event (Rust → Page)
+```typescript
+useEffect(() => subscribe('update-error', setErrorMessage), [])
+```
+
+### Add a Command
+1. Write it in [src-tauri/src/commands.rs](mdc:src-tauri/src/commands.rs)
+2. List it in [src-tauri/src/main.rs](mdc:src-tauri/src/main.rs)
+3. Add a function to [app/lib/desktop.ts](mdc:app/lib/desktop.ts)
+
+## 🪟 Custom Window Implementation
+
+### Key Features
+- Titlebar over the content with native macOS window buttons
+- Drag region: `data-tauri-drag-region` on the element itself
+- Dark/light mode toggle
+- Menu visibility toggle (Option key)
+
+### Menu Configuration
+- **Titlebar menu**: [lib/window/titlebarMenus.ts](mdc:lib/window/titlebarMenus.ts)
+- **Native menus**: [src-tauri/src/menu.rs](mdc:src-tauri/src/menu.rs)
+- Both use the names of `Action` in `menu.rs`
+
+## 🔒 Security Considerations
+
+- **Capabilities**: [src-tauri/capabilities/default.json](mdc:src-tauri/capabilities/default.json) lists the Tauri APIs the pages may use
+- **CSP**: `app.security.csp` in [src-tauri/tauri.conf.json](mdc:src-tauri/tauri.conf.json)
+- **Updates**: Signed with the updater key. The signature also names the version.

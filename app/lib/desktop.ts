@@ -19,8 +19,17 @@ export interface Settings {
  *
  * - `default`: the pointer moves the fluid
  * - `blackmirror`: a black screen
+ * - `mentalreset`: a 10-minute break that ends by itself
  */
-export type VisualMode = 'default' | 'blackmirror'
+export type VisualMode = 'default' | 'blackmirror' | 'mentalreset'
+
+/** Position and size of a window behind Signage, in page pixels. */
+export interface WindowFrame {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 export interface UpdateInfo {
   version: string
@@ -106,6 +115,23 @@ export const resetShortcut = async (): Promise<boolean> =>
 /** Asks for the mode after a page load. Called by `useVisualMode`. */
 export const getVisualMode = async (): Promise<VisualMode> =>
   invoke('get_visual_mode')
+
+/**
+ * Asks when Mental Reset Mode started. Called by `MentalReset` when it opens.
+ *
+ * @returns Milliseconds since 1970, or `null` when the mode is not running.
+ */
+export const getMentalResetStart = async (): Promise<number | null> =>
+  invoke('get_mental_reset_start')
+
+/**
+ * Asks where the windows behind Signage are. Called by `MentalReset` for its
+ * last animation.
+ *
+ * @returns The front window first. Without a usable window, the edge of the screen.
+ */
+export const getWindowFrames = async (): Promise<WindowFrame[]> =>
+  invoke('get_window_frames')
 
 /** Runs an item of the titlebar menu on this window. Called by `Titlebar`. */
 export const runAction = async (action: TitlebarAction): Promise<void> =>

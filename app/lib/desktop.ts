@@ -18,10 +18,9 @@ export interface Settings {
  * The visual mode of the main window.
  *
  * - `default`: the pointer moves the fluid
- * - `auto`: the fluid moves by itself
  * - `blackmirror`: a black screen
  */
-export type VisualMode = 'default' | 'auto' | 'blackmirror'
+export type VisualMode = 'default' | 'blackmirror'
 
 export interface UpdateInfo {
   version: string

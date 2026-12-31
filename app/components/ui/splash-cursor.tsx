@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useRef, useCallback } from 'react'
+import { useEffect, useRef } from 'react'
 
 import { useVisualMode } from './use-visual-mode'
 
@@ -23,75 +23,12 @@ export default function SplashCursor({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const visualMode = useVisualMode()
   const visualModeRef = useRef(visualMode)
-  const autoModeIntervalRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const animationFrameRef = useRef<number | null>(null)
-
-  // Store references to functions and state that need to be accessed from auto mode
-  const autoModeRef = useRef({
-    updatePointerMoveData: null as any,
-    updatePointerDownData: null as any,
-    clickSplat: null as any,
-    generateColor: null as any,
-    pointers: null as any,
-  })
-
-  // Auto mode movement generator
-  const generateRandomMovement = useCallback(() => {
-    if (!canvasRef.current || !autoModeRef.current.pointers) return
-
-    const canvas = canvasRef.current
-    const pointer = autoModeRef.current.pointers[0]
-
-    // Generate random position within canvas bounds
-    const x = Math.random() * canvas.width
-    const y = Math.random() * canvas.height
-
-    // Update pointer with new position and random color
-    autoModeRef.current.updatePointerMoveData(
-      pointer,
-      x,
-      y,
-      autoModeRef.current.generateColor(),
-    )
-
-    // Occasionally add a click splat for more variety
-    if (Math.random() < 0.1) {
-      autoModeRef.current.updatePointerDownData(pointer, -1, x, y)
-      autoModeRef.current.clickSplat(pointer)
-    }
-  }, [])
 
   // The pointer listeners below are added once, so they read the mode from a ref
   useEffect(() => {
     visualModeRef.current = visualMode
   }, [visualMode])
-
-  // Handle auto mode interval (only active in 'auto' mode, not in 'blackmirror')
-  useEffect(() => {
-    if (visualMode === 'auto') {
-      // Start auto mode with random movements every 100-500ms
-      const startAutoMode = (): void => {
-        const randomInterval = 100 + Math.random() * 400
-        autoModeIntervalRef.current = setTimeout(() => {
-          generateRandomMovement()
-          startAutoMode() // Schedule next movement
-        }, randomInterval)
-      }
-      startAutoMode()
-    } else {
-      // Clear auto mode interval (applies to both 'default' and 'blackmirror')
-      if (autoModeIntervalRef.current) {
-        clearTimeout(autoModeIntervalRef.current)
-        autoModeIntervalRef.current = null
-      }
-    }
-
-    return (): void => {
-      if (autoModeIntervalRef.current) {
-        clearTimeout(autoModeIntervalRef.current)
-      }
-    }
-  }, [visualMode, generateRandomMovement])
 
   useEffect(() => {
     const canvas: HTMLCanvasElement | null = canvasRef.current
@@ -1321,22 +1258,10 @@ export default function SplashCursor({
 
     window.addEventListener('touchend', handleTouchEnd)
 
-    // Store function references for auto mode
-    autoModeRef.current = {
-      updatePointerMoveData,
-      updatePointerDownData,
-      clickSplat,
-      generateColor,
-      pointers,
-    }
-
     updateFrame()
 
     // Cleanup on unmount
     return (): void => {
-      if (autoModeIntervalRef.current) {
-        clearTimeout(autoModeIntervalRef.current)
-      }
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current)
       }

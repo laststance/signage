@@ -14,7 +14,6 @@ A macOS screensaver app with an interactive WebGL fluid. Built with Tauri 2, Rea
 ## Features
 
 - 🌊 Default Mode - The pointer moves the fluid
-- 🤖 Auto Mode - The fluid moves by itself
 - ⬛ Black Mirror Mode - A black screen
 - ⌨️ Global shortcut - Shows and hides Signage from any app
 - 🧭 Menu bar icon, hidden Dock icon and Start at Login, all optional

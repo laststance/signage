@@ -14,20 +14,17 @@ pub enum VisualMode {
     /// The pointer moves the fluid.
     #[default]
     Default,
-    /// The fluid moves by itself.
-    Auto,
     /// A black screen.
     BlackMirror,
 }
 
 impl VisualMode {
-    pub const ALL: [Self; 3] = [Self::Default, Self::Auto, Self::BlackMirror];
+    pub const ALL: [Self; 2] = [Self::Default, Self::BlackMirror];
 
     /// Returns the menu item text. Called by `menu.rs`.
     pub fn label(self) -> &'static str {
         match self {
             Self::Default => "Default Mode",
-            Self::Auto => "Auto Mode",
             Self::BlackMirror => "Black Mirror Mode",
         }
     }
@@ -58,7 +55,7 @@ mod tests {
     fn the_canvas_receives_the_mode_names_it_knows() {
         assert_eq!(
             serde_json::to_string(&VisualMode::ALL).unwrap(),
-            r#"["default","auto","blackmirror"]"#
+            r#"["default","blackmirror"]"#
         );
     }
 }

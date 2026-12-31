@@ -24,7 +24,6 @@ pub enum Action {
     ToggleSignage,
     OpenSettings,
     DefaultMode,
-    AutoMode,
     BlackMirrorMode,
     Reload,
     ForceReload,
@@ -57,7 +56,6 @@ impl Action {
     fn for_mode(mode: VisualMode) -> Self {
         match mode {
             VisualMode::Default => Self::DefaultMode,
-            VisualMode::Auto => Self::AutoMode,
             VisualMode::BlackMirror => Self::BlackMirrorMode,
         }
     }
@@ -278,7 +276,6 @@ pub fn run(app: &AppHandle, action: Action, window: Option<WebviewWindow>) {
         Action::ToggleSignage => windows::toggle_main(app),
         Action::OpenSettings => windows::open_settings(app),
         Action::DefaultMode => visual_mode::set(app, VisualMode::Default),
-        Action::AutoMode => visual_mode::set(app, VisualMode::Auto),
         Action::BlackMirrorMode => visual_mode::set(app, VisualMode::BlackMirror),
         Action::CheckForUpdates => updater::check_in_background(app),
         Action::OpenWebsite => {
@@ -369,11 +366,7 @@ mod tests {
     fn each_visual_mode_item_sets_its_own_mode() {
         assert_eq!(
             VisualMode::ALL.map(Action::for_mode),
-            [
-                Action::DefaultMode,
-                Action::AutoMode,
-                Action::BlackMirrorMode
-            ]
+            [Action::DefaultMode, Action::BlackMirrorMode]
         );
     }
 }

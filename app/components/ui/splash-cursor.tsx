@@ -23,7 +23,6 @@ export default function SplashCursor({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const visualMode = useVisualMode()
   const visualModeRef = useRef(visualMode)
-  const animationFrameRef = useRef<number | null>(null)
 
   // The pointer listeners below are added once, so they read the mode from a ref
   useEffect(() => {
@@ -33,6 +32,10 @@ export default function SplashCursor({
   useEffect(() => {
     const canvas: HTMLCanvasElement | null = canvasRef.current
     if (!canvas) return
+
+    // Cleanup aborts this. It stops every drawing loop and removes every listener.
+    const controller = new AbortController()
+    const { signal } = controller
 
     class PointerPrototype {
       id: number = -1
@@ -812,6 +815,7 @@ export default function SplashCursor({
     let colorUpdateTimer = 0.0
 
     function updateFrame(): void {
+      if (signal.aborted) return
       const dt = calcDeltaTime()
       if (resizeCanvas()) initFramebuffers()
       updateColors(dt)
@@ -1178,7 +1182,7 @@ export default function SplashCursor({
       clickSplat(pointer)
     }
 
-    window.addEventListener('mousedown', handleMouseDown)
+    window.addEventListener('mousedown', handleMouseDown, { signal })
 
     document.body.addEventListener(
       'mousemove',
@@ -1192,6 +1196,7 @@ export default function SplashCursor({
         updatePointerMoveData(pointer, posX, posY, color)
         document.body.removeEventListener('mousemove', handleFirstMouseMove)
       },
+      { signal },
     )
 
     const handleMouseMove = (e): void => {
@@ -1203,7 +1208,7 @@ export default function SplashCursor({
       updatePointerMoveData(pointer, posX, posY, color)
     }
 
-    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mousemove', handleMouseMove, { signal })
 
     document.body.addEventListener(
       'touchstart',
@@ -1219,6 +1224,7 @@ export default function SplashCursor({
         }
         document.body.removeEventListener('touchstart', handleFirstTouchStart)
       },
+      { signal },
     )
 
     const handleTouchStart = (e): void => {
@@ -1232,7 +1238,7 @@ export default function SplashCursor({
       }
     }
 
-    window.addEventListener('touchstart', handleTouchStart)
+    window.addEventListener('touchstart', handleTouchStart, { signal })
 
     const handleTouchMove = (e): void => {
       if (visualModeRef.current !== 'default') return // Skip events in non-default modes
@@ -1245,7 +1251,7 @@ export default function SplashCursor({
       }
     }
 
-    window.addEventListener('touchmove', handleTouchMove, false)
+    window.addEventListener('touchmove', handleTouchMove, { signal })
 
     const handleTouchEnd = (e): void => {
       if (visualModeRef.current !== 'default') return // Skip events in non-default modes
@@ -1256,15 +1262,13 @@ export default function SplashCursor({
       }
     }
 
-    window.addEventListener('touchend', handleTouchEnd)
+    window.addEventListener('touchend', handleTouchEnd, { signal })
 
     updateFrame()
 
     // Cleanup on unmount
     return (): void => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current)
-      }
+      controller.abort()
     }
   }, [
     SIM_RESOLUTION,

@@ -71,7 +71,6 @@ Commands are in [src-tauri/src/commands.rs](src-tauri/src/commands.rs) and liste
 A key architectural feature is the visual mode toggle:
 
 - **Default Mode**: User-controlled interaction (mouse/touch)
-- **Auto Mode**: Automated random fluid movements
 - **Black Mirror Mode**: Black screen
 
 **Flow**:
@@ -80,7 +79,6 @@ A key architectural feature is the visual mode toggle:
 2. `visual_mode::set` stores the mode, checks the item in both menus and sends `visual-mode-changed` to the main window
 3. [app/components/ui/use-visual-mode.ts](app/components/ui/use-visual-mode.ts) listens, and asks for the current mode after a reload
 4. [app/components/ui/splash-cursor.tsx](app/components/ui/splash-cursor.tsx) adjusts its behavior
-5. Auto mode generates random movements via `generateRandomMovement()`
 
 ### Dock Icon
 
@@ -116,10 +114,8 @@ Do not change `identifier`, `productName`, the signing Team or `plugins.updater.
 [app/components/ui/splash-cursor.tsx](app/components/ui/splash-cursor.tsx) is a complex WebGL-based fluid dynamics system:
 
 - Implements Navier-Stokes equations for fluid simulation
-- Dual-mode operation (user-controlled vs auto)
 - Uses multiple shader programs (splat, advection, divergence, pressure, etc.)
 - Gets the mode from `useVisualMode`
-- Auto mode generates random movements at 100-500ms intervals
 
 ### Custom Window System
 

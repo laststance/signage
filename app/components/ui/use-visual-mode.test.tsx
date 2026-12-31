@@ -14,27 +14,28 @@ import { useVisualMode } from './use-visual-mode'
 beforeEach(() => {
   // `subscribe` only listens inside the app.
   Object.assign(globalThis, { isTauri: true })
-  mockIPC((command) => (command === 'get_visual_mode' ? 'auto' : undefined), {
-    shouldMockEvents: true,
-  })
+  mockIPC(
+    (command) => (command === 'get_visual_mode' ? 'blackmirror' : undefined),
+    { shouldMockEvents: true },
+  )
 })
 
 test('a reloaded page keeps the mode the user picked before', async () => {
   const { result } = renderHook(useVisualMode, { wrapper: StrictMode })
 
-  await waitFor(() => expect(result.current).toBe('auto'))
+  await waitFor(() => expect(result.current).toBe('blackmirror'))
 })
 
 test('picking a mode in a menu changes the canvas mode', async () => {
   // Arrange
   const { result } = renderHook(useVisualMode, { wrapper: StrictMode })
-  await waitFor(() => expect(result.current).toBe('auto'))
+  await waitFor(() => expect(result.current).toBe('blackmirror'))
 
   // Act
-  await act(async () => emit('visual-mode-changed', 'blackmirror'))
+  await act(async () => emit('visual-mode-changed', 'default'))
 
   // Assert
-  expect(result.current).toBe('blackmirror')
+  expect(result.current).toBe('default')
 })
 
 test('a mode picked while the page loads wins over the older answer', async () => {

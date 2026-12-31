@@ -37,7 +37,7 @@ export default function PrivacyPage() {
           <p className="text-gray-400 mb-8">
             <strong>Effective Date:</strong> December 2024
             <br />
-            <strong>Last Updated:</strong> December 2024
+            <strong>Last Updated:</strong> December 2026
           </p>
 
           <section className="mb-8">
@@ -63,7 +63,10 @@ export default function PrivacyPage() {
               <li>Does not collect any user information</li>
               <li>Does not track your activity</li>
               <li>Does not use analytics or telemetry</li>
-              <li>Does not connect to the internet</li>
+              <li>
+                Connects to GitHub only to check for updates and to download
+                them, and sends nothing else
+              </li>
               <li>Does not share any data with third parties</li>
               <li>Does not use cookies or tracking technologies</li>
             </ul>
@@ -85,8 +88,8 @@ export default function PrivacyPage() {
               Third-Party Services
             </h2>
             <p className="text-gray-300 leading-relaxed">
-              Signage does not integrate with any third-party services, SDKs, or
-              analytics platforms.
+              Signage gets its updates from GitHub. It does not integrate with
+              any other third-party services, SDKs, or analytics platforms.
             </p>
           </section>
 

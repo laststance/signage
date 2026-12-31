@@ -252,7 +252,8 @@ thread_local! {
     static HELD: RefCell<Held> = RefCell::default();
 }
 
-/// Opens the start screen. Called by **Mental Reset Mode** in both native menus.
+/// Opens the start screen. Called by **Mental Reset Mode** in both native menus, and
+/// by `idle.rs` when nobody uses the Mac.
 ///
 /// The 10 minutes start later, in [`begin`]. Brings Signage to the front when it
 /// already covers the screen, and does nothing when it already starts.
@@ -430,7 +431,7 @@ fn look_at_clock(app: &AppHandle, run: Run) {
 ///
 /// Returns `false` when the mode was off. Nothing is hidden then.
 pub fn finish(app: &AppHandle) -> bool {
-    if with_state(app, |state| state.phase == Phase::Off) {
+    if !is_on(app) {
         return false;
     }
     // The user must not see the window jump back to its old size.
@@ -468,6 +469,13 @@ pub fn stop(app: &AppHandle) {
         }
     }
     visual_mode::set(app, VisualMode::Default);
+}
+
+/// Returns whether the mode starts, shows its start screen or runs.
+///
+/// Called by [`finish`] and by the loop in `idle.rs`.
+pub fn is_on(app: &AppHandle) -> bool {
+    with_state(app, |state| state.phase != Phase::Off)
 }
 
 /// Returns when the mode started, in milliseconds since 1970.

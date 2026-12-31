@@ -18,6 +18,9 @@ use crate::shortcuts::DEFAULT_TOGGLE_SHORTCUT;
 /// Saving takes about a millisecond, so a longer wait means that a copy hangs.
 const LOCK_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// The minutes that **Open Mental Reset Mode when idle** offers. 0 is off.
+const IDLE_MINUTES: [u64; 5] = [0, 5, 10, 15, 30];
+
 /// What the Settings window edits.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +29,8 @@ pub struct Settings {
     pub show_in_menu_bar: bool,
     pub hide_app_icon: bool,
     pub start_at_login: bool,
+    /// One of [`IDLE_MINUTES`]. `idle.rs` opens the start screen after this time.
+    pub mental_reset_after_idle_minutes: u64,
     /// Keys this version does not know. Saving writes them back unchanged.
     #[serde(flatten)]
     unknown: Map<String, Value>,
@@ -38,6 +43,7 @@ impl Default for Settings {
             show_in_menu_bar: true,
             hide_app_icon: false,
             start_at_login: false,
+            mental_reset_after_idle_minutes: 0,
             unknown: Map::new(),
         }
     }
@@ -56,6 +62,11 @@ impl Settings {
             Some(Value::String(shortcut)) if !shortcut.trim().is_empty() => shortcut,
             _ => defaults.toggle_shortcut,
         };
+        let mental_reset_after_idle_minutes = values
+            .remove("mentalResetAfterIdleMinutes")
+            .and_then(|value| value.as_u64())
+            .filter(|minutes| IDLE_MINUTES.contains(minutes))
+            .unwrap_or(defaults.mental_reset_after_idle_minutes);
         let mut read_bool = |key: &str, default: bool| {
             values
                 .remove(key)
@@ -68,6 +79,7 @@ impl Settings {
             show_in_menu_bar: read_bool("showInMenuBar", defaults.show_in_menu_bar),
             hide_app_icon: read_bool("hideAppIcon", defaults.hide_app_icon),
             start_at_login: read_bool("startAtLogin", defaults.start_at_login),
+            mental_reset_after_idle_minutes,
             unknown: values,
         })
     }
@@ -286,6 +298,7 @@ mod tests {
         assert!(store.get().show_in_menu_bar);
         assert!(!store.get().hide_app_icon);
         assert!(!store.get().start_at_login);
+        assert_eq!(store.get().mental_reset_after_idle_minutes, 0);
     }
 
     #[test]
@@ -350,6 +363,35 @@ mod tests {
     }
 
     #[test]
+    fn the_idle_time_is_still_there_after_a_restart() {
+        // Arrange
+        let directory = TempDir::new().unwrap();
+        let (path, v1_path) = paths(&directory);
+        let mut store = SettingsStore::open(path.clone(), &v1_path);
+
+        // Act
+        store
+            .update(|settings| settings.mental_reset_after_idle_minutes = 15)
+            .unwrap();
+
+        // Assert
+        let restarted = SettingsStore::open(path, &v1_path);
+        assert_eq!(restarted.get().mental_reset_after_idle_minutes, 15);
+    }
+
+    #[test]
+    fn an_idle_time_that_settings_does_not_offer_counts_as_off() {
+        for value in ["7", "-5", "5.5", "\"5\"", "true", "null"] {
+            let text =
+                format!(r#"{{"toggleShortcut":"F6","mentalResetAfterIdleMinutes":{value}}}"#);
+            let settings = Settings::from_json(&text).unwrap();
+
+            assert_eq!(settings.mental_reset_after_idle_minutes, 0, "{value}");
+            assert_eq!(settings.toggle_shortcut, "F6", "{value}");
+        }
+    }
+
+    #[test]
     fn saving_keeps_keys_this_version_does_not_know() {
         // Arrange
         let directory = TempDir::new().unwrap();
@@ -371,6 +413,7 @@ mod tests {
                 "showInMenuBar": true,
                 "hideAppIcon": true,
                 "startAtLogin": false,
+                "mentalResetAfterIdleMinutes": 0,
                 "theme": "dark"
             })
         );

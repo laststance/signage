@@ -361,6 +361,10 @@ export default function SplashCursor({
               c *= diffuse;
           #endif
 
+          // The light of the picture blended over itself. Without it, the fluid is half as bright.
+          c = min(c, vec3(1.0));
+          c *= 2.0 - max(c.r, max(c.g, c.b));
+
           float a = max(c.r, max(c.g, c.b));
           gl_FragColor = vec4(c, a);
       }
@@ -864,32 +868,13 @@ export default function SplashCursor({
       })
     }
 
-    function step(dt): void {
-      gl.disable(gl.BLEND)
-      // Curl
-      curlProgram.bind()
-      gl.uniform2f(
-        curlProgram.uniforms.texelSize,
-        velocity.texelSizeX,
-        velocity.texelSizeY,
-      )
-      gl.uniform1i(curlProgram.uniforms.uVelocity, velocity.read.attach(0))
-      blit(curl)
-
-      // Vorticity
-      vorticityProgram.bind()
-      gl.uniform2f(
-        vorticityProgram.uniforms.texelSize,
-        velocity.texelSizeX,
-        velocity.texelSizeY,
-      )
-      gl.uniform1i(vorticityProgram.uniforms.uVelocity, velocity.read.attach(0))
-      gl.uniform1i(vorticityProgram.uniforms.uCurl, curl.attach(1))
-      gl.uniform1f(vorticityProgram.uniforms.curl, config.CURL)
-      gl.uniform1f(vorticityProgram.uniforms.dt, dt)
-      blit(velocity.write)
-      velocity.swap()
-
+    /**
+     * Removes the part of the velocity that would press the fluid together.
+     *
+     * `step` calls it twice per frame, before and after the advection. With one
+     * call, the swirls get another shape.
+     */
+    function removeDivergence(): void {
       // Divergence
       divergenceProgram.bind()
       gl.uniform2f(
@@ -944,6 +929,35 @@ export default function SplashCursor({
       )
       blit(velocity.write)
       velocity.swap()
+    }
+
+    function step(dt): void {
+      gl.disable(gl.BLEND)
+      // Curl
+      curlProgram.bind()
+      gl.uniform2f(
+        curlProgram.uniforms.texelSize,
+        velocity.texelSizeX,
+        velocity.texelSizeY,
+      )
+      gl.uniform1i(curlProgram.uniforms.uVelocity, velocity.read.attach(0))
+      blit(curl)
+
+      // Vorticity
+      vorticityProgram.bind()
+      gl.uniform2f(
+        vorticityProgram.uniforms.texelSize,
+        velocity.texelSizeX,
+        velocity.texelSizeY,
+      )
+      gl.uniform1i(vorticityProgram.uniforms.uVelocity, velocity.read.attach(0))
+      gl.uniform1i(vorticityProgram.uniforms.uCurl, curl.attach(1))
+      gl.uniform1f(vorticityProgram.uniforms.curl, config.CURL)
+      gl.uniform1f(vorticityProgram.uniforms.dt, dt)
+      blit(velocity.write)
+      velocity.swap()
+
+      removeDivergence()
 
       // Advection
       advectionProgram.bind()
@@ -983,6 +997,9 @@ export default function SplashCursor({
       )
       blit(dye.write)
       dye.swap()
+
+      // The advection brings new divergence into the velocity.
+      removeDivergence()
     }
 
     function render(target): void {
@@ -1184,6 +1201,7 @@ export default function SplashCursor({
 
     window.addEventListener('mousedown', handleMouseDown, { signal })
 
+    // Gives the pointer its first color and position. The fluid follows from the next move on.
     document.body.addEventListener(
       'mousemove',
       function handleFirstMouseMove(e) {
@@ -1192,7 +1210,6 @@ export default function SplashCursor({
         const posX = scaleByPixelRatio(e.clientX)
         const posY = scaleByPixelRatio(e.clientY)
         const color = generateColor()
-        updateFrame() // start animation loop
         updatePointerMoveData(pointer, posX, posY, color)
         document.body.removeEventListener('mousemove', handleFirstMouseMove)
       },
@@ -1209,23 +1226,6 @@ export default function SplashCursor({
     }
 
     window.addEventListener('mousemove', handleMouseMove, { signal })
-
-    document.body.addEventListener(
-      'touchstart',
-      function handleFirstTouchStart(e) {
-        if (visualModeRef.current !== 'default') return // Skip events in non-default modes
-        const touches = e.targetTouches
-        const pointer = pointers[0]
-        for (let i = 0; i < touches.length; i++) {
-          const posX = scaleByPixelRatio(touches[i].clientX)
-          const posY = scaleByPixelRatio(touches[i].clientY)
-          updateFrame() // start animation loop
-          updatePointerDownData(pointer, touches[i].identifier, posX, posY)
-        }
-        document.body.removeEventListener('touchstart', handleFirstTouchStart)
-      },
-      { signal },
-    )
 
     const handleTouchStart = (e): void => {
       if (visualModeRef.current !== 'default') return // Skip events in non-default modes

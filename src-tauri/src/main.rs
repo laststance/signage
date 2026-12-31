@@ -11,6 +11,7 @@ mod shortcuts;
 mod tray;
 mod updater;
 mod visual_mode;
+mod window_frames;
 mod windows;
 
 use std::sync::Mutex;
@@ -48,6 +49,7 @@ fn main() {
             commands::reset_shortcut,
             commands::get_visual_mode,
             commands::get_mental_reset_start,
+            commands::get_window_frames,
             commands::run_action,
             commands::check_for_updates,
             commands::install_update,

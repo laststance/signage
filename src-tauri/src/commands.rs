@@ -7,6 +7,8 @@ use crate::{
     settings::{with_store, Settings},
     shortcuts, tray, updater, visual_mode,
     visual_mode::VisualMode,
+    window_frames,
+    window_frames::Frame,
     windows,
 };
 
@@ -92,6 +94,14 @@ pub fn get_visual_mode(app: AppHandle) -> VisualMode {
 #[tauri::command]
 pub fn get_mental_reset_start(app: AppHandle) -> Option<u64> {
     mental_reset::start_ms(&app)
+}
+
+/// Tells the canvas where the windows behind Signage are, from front to back.
+///
+/// The canvas asks near the end of Mental Reset Mode. The list is never empty.
+#[tauri::command]
+pub fn get_window_frames(window: WebviewWindow) -> Result<Vec<Frame>, String> {
+    window_frames::current(&window)
 }
 
 /// Runs an item of the HTML titlebar menu on the window that shows it.

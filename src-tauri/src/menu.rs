@@ -342,7 +342,20 @@ fn zoom(window: &WebviewWindow, change: impl FnOnce(f64) -> f64) -> tauri::Resul
     let level = levels.entry(window.label().to_owned()).or_default();
     // Chromium stopped at 25 % and 500 %, which are about these two levels.
     *level = change(*level).clamp(-7.5, 8.5);
-    window.set_zoom(1.2_f64.powf(*level))
+    window.set_zoom(factor(*level))
+}
+
+/// Returns how many points one page pixel of `window` has.
+///
+/// Called by `window_frames.rs`, because macOS counts in points.
+pub fn zoom_factor(window: &WebviewWindow) -> f64 {
+    let levels = window.state::<ZoomLevels>();
+    let levels = levels.0.lock().unwrap();
+    factor(levels.get(window.label()).copied().unwrap_or_default())
+}
+
+fn factor(level: f64) -> f64 {
+    1.2_f64.powf(level)
 }
 
 /// Forgets the zoom of a closed window, since the next one starts at 100 %.

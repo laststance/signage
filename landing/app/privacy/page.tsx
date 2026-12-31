@@ -91,6 +91,10 @@ export default function PrivacyPage() {
               Signage gets its updates from GitHub. It does not integrate with
               any other third-party services, SDKs, or analytics platforms.
             </p>
+            <p className="text-gray-300 leading-relaxed mt-4">
+              This website uses Vercel Analytics to count page views. The app
+              does not.
+            </p>
           </section>
 
           <section className="mb-8">

@@ -90,10 +90,17 @@ pub fn get_visual_mode(app: AppHandle) -> VisualMode {
 /// Tells the canvas when Mental Reset Mode started, in milliseconds since 1970.
 ///
 /// The canvas asks each time it mounts, also after a reload. Returns `None`
-/// (`null` in the page) when the mode is not running.
+/// (`null` in the page) while the start screen waits for a press.
 #[tauri::command]
 pub fn get_mental_reset_start(app: AppHandle) -> Option<u64> {
     mental_reset::start_ms(&app)
+}
+
+/// Handles a press on the circle of the start screen. Returns the same as
+/// [`get_mental_reset_start`].
+#[tauri::command]
+pub fn begin_mental_reset(app: AppHandle) -> Option<u64> {
+    mental_reset::begin(&app)
 }
 
 /// Tells the canvas where the windows behind Signage are, from front to back.

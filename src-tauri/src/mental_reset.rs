@@ -63,11 +63,13 @@ enum Phase {
     Off,
     /// The window gets ready to cover the screen.
     Starting,
+    /// The start screen covers the screen and waits for a press on the circle.
+    Ready,
     /// The page draws the timeline since `started`.
     Running { started: SystemTime },
 }
 
-/// Whether Mental Reset Mode is off, starting or running. Has no AppKit calls.
+/// Whether Mental Reset Mode is off, starting, ready or running. Has no AppKit calls.
 #[derive(Debug, Default)]
 pub struct MentalReset {
     phase: Phase,
@@ -78,7 +80,7 @@ pub struct MentalReset {
 impl MentalReset {
     /// Leaves off and returns the number of this start.
     ///
-    /// Returns `None` when the mode already starts or runs.
+    /// Returns `None` when the mode is already on.
     fn start(&mut self) -> Option<Run> {
         if self.phase != Phase::Off {
             return None;
@@ -88,15 +90,34 @@ impl MentalReset {
         Some(self.run)
     }
 
-    /// Returns whether `run` still starts or runs. Every step that waited asks.
+    /// Returns whether `run` is not over yet. Every step that waited asks.
     fn is_current(&self, run: Run) -> bool {
         self.phase != Phase::Off && self.run == run
     }
 
-    /// Becomes running. Does nothing when `run` ended during its start.
-    fn begin(&mut self, run: Run, started: SystemTime) {
+    /// Becomes ready. Does nothing when `run` ended during its start.
+    fn cover(&mut self, run: Run) {
         if self.is_current(run) {
-            self.phase = Phase::Running { started };
+            self.phase = Phase::Ready;
+        }
+    }
+
+    /// Becomes running and returns the number of the start.
+    ///
+    /// Returns `None` when the mode is not ready, for example on a second press.
+    fn begin(&mut self, started: SystemTime) -> Option<Run> {
+        if self.phase != Phase::Ready {
+            return None;
+        }
+        self.phase = Phase::Running { started };
+        Some(self.run)
+    }
+
+    /// Returns the number of the start while Signage covers the screen.
+    fn covering(&self) -> Option<Run> {
+        match self.phase {
+            Phase::Ready | Phase::Running { .. } => Some(self.run),
+            Phase::Off | Phase::Starting => None,
         }
     }
 
@@ -109,7 +130,7 @@ impl MentalReset {
     fn started(&self) -> Option<SystemTime> {
         match self.phase {
             Phase::Running { started } => Some(started),
-            Phase::Off | Phase::Starting => None,
+            Phase::Off | Phase::Starting | Phase::Ready => None,
         }
     }
 
@@ -231,10 +252,10 @@ thread_local! {
     static HELD: RefCell<Held> = RefCell::default();
 }
 
-/// Starts Mental Reset Mode. Called by **Mental Reset Mode** in both native menus.
+/// Opens the start screen. Called by **Mental Reset Mode** in both native menus.
 ///
-/// Brings Signage to the front when the mode already runs, and does nothing when
-/// it already starts.
+/// The 10 minutes start later, in [`begin`]. Brings Signage to the front when it
+/// already covers the screen, and does nothing when it already starts.
 pub fn start(app: &AppHandle) {
     let Some(main) = app.get_webview_window(MAIN_WINDOW) else {
         return;
@@ -242,7 +263,7 @@ pub fn start(app: &AppHandle) {
     let Some(run) = with_state(app, MentalReset::start) else {
         // The click has flipped the check mark.
         menu::check_visual_mode(app, visual_mode::current(app));
-        if let Some(run) = with_state(app, |state| state.started().map(|_| state.run)) {
+        if let Some(run) = with_state(app, |state| state.covering()) {
             windows::behind_dock_icon(app, move |app| {
                 // The 10 minutes can end while this waits. Signage stays hidden then.
                 if with_state(app, |state| state.is_current(run)) {
@@ -324,16 +345,28 @@ fn cover_screen(app: &AppHandle, run: Run) {
         stop(app);
         return;
     }
-    let started = SystemTime::now() - skipped_time();
-    with_state(app, |state| state.begin(run, started));
+    with_state(app, |state| state.cover(run));
     visual_mode::set(app, VisualMode::MentalReset);
-    // The page hides the cursor, but WebKit applies that only after a movement. A
-    // cursor that rests where the menu was would stay on the black screen.
-    NSCursor::setHiddenUntilMouseMoves(true);
-    look_at_clock(app, run);
 }
 
-/// Puts the window over the menu bar and the Dock and keeps the display on.
+/// Starts the 10 minutes. Called by the `begin_mental_reset` command when the user
+/// presses the circle on the start screen.
+///
+/// Returns the same as [`start_ms`]. A second press changes nothing.
+pub fn begin(app: &AppHandle) -> Option<u64> {
+    let started = SystemTime::now() - skipped_time();
+    if let Some(run) = with_state(app, |state| state.begin(started)) {
+        // Not on the start screen: nobody may be there to press the circle.
+        HELD.with_borrow_mut(|held| held.display_on = Some(DisplayOn::new()));
+        // The page hides the cursor, but WebKit applies that only after a movement.
+        // The cursor would stay where the circle was.
+        NSCursor::setHiddenUntilMouseMoves(true);
+        look_at_clock(app, run);
+    }
+    start_ms(app)
+}
+
+/// Puts the window over the menu bar and the Dock.
 fn prepare_window(main: &WebviewWindow) -> Result<(), Box<dyn Error>> {
     // On no display, `set_simple_fullscreen` would stop the app with a panic.
     if main.current_monitor()?.is_none() {
@@ -342,10 +375,7 @@ fn prepare_window(main: &WebviewWindow) -> Result<(), Box<dyn Error>> {
     main.set_simple_fullscreen(true)?;
     focus_page(main)?;
     let old_behavior = windows::block_full_screen(main)?;
-    HELD.with_borrow_mut(|held| {
-        held.old_full_screen_behavior = Some(old_behavior);
-        held.display_on = Some(DisplayOn::new());
-    });
+    HELD.with_borrow_mut(|held| held.old_full_screen_behavior = Some(old_behavior));
     Ok(())
 }
 
@@ -373,7 +403,7 @@ fn skipped_time() -> Duration {
 
 /// Fades the window and ends the mode on time.
 ///
-/// Called by [`cover_screen`], and by itself until `run` is over.
+/// Called by [`begin`], and by itself until `run` is over.
 fn look_at_clock(app: &AppHandle, run: Run) {
     let started = with_state(app, |state| {
         state.started().filter(|_| state.is_current(run))
@@ -476,9 +506,11 @@ mod tests {
         let mut mode = MentalReset::default();
         let run = mode.start().unwrap();
 
-        // Act and assert: while it starts, and while it runs.
+        // Act and assert: while it starts, on the start screen, and while it runs.
         assert_eq!(mode.start(), None);
-        mode.begin(run, at(1_798_700_000_000));
+        mode.cover(run);
+        assert_eq!(mode.start(), None);
+        mode.begin(at(1_798_700_000_000));
         assert_eq!(mode.start(), None);
         assert_eq!(mode.start_ms(), Some(1_798_700_000_000));
     }
@@ -491,7 +523,10 @@ mod tests {
         let run = mode.start().unwrap();
         assert_eq!(mode.start_ms(), None, "starting");
 
-        mode.begin(run, at(1_798_700_000_123));
+        mode.cover(run);
+        assert_eq!(mode.start_ms(), None, "start screen");
+
+        mode.begin(at(1_798_700_000_123));
         assert_eq!(mode.start_ms(), Some(1_798_700_000_123), "running");
 
         assert!(mode.end());
@@ -507,12 +542,12 @@ mod tests {
 
         // Act
         let was_on = mode.end();
-        mode.begin(run, at(1_798_700_000_000));
+        mode.cover(run);
 
         // Assert
         assert!(was_on);
         assert!(!mode.is_current(run));
-        assert_eq!(mode.start_ms(), None);
+        assert_eq!(mode.covering(), None);
     }
 
     #[test]
@@ -524,11 +559,40 @@ mod tests {
         let next = mode.start().unwrap();
 
         // Act
-        mode.begin(cancelled, at(1_798_700_000_000));
+        mode.cover(cancelled);
 
         // Assert
         assert!(!mode.is_current(cancelled));
         assert!(mode.is_current(next));
+        assert_eq!(mode.covering(), None);
+    }
+
+    #[test]
+    fn a_second_press_on_the_circle_does_not_restart_the_10_minutes() {
+        // Arrange
+        let mut mode = MentalReset::default();
+        let run = mode.start().unwrap();
+        mode.cover(run);
+        assert_eq!(mode.begin(at(1_798_700_000_000)), Some(run));
+
+        // Act
+        let second = mode.begin(at(1_798_700_005_000));
+
+        // Assert
+        assert_eq!(second, None);
+        assert_eq!(mode.start_ms(), Some(1_798_700_000_000));
+    }
+
+    #[test]
+    fn a_press_after_esc_does_not_start_the_10_minutes() {
+        // Arrange
+        let mut mode = MentalReset::default();
+        let run = mode.start().unwrap();
+        mode.cover(run);
+        mode.end();
+
+        // Act and assert
+        assert_eq!(mode.begin(at(1_798_700_000_000)), None);
         assert_eq!(mode.start_ms(), None);
     }
 

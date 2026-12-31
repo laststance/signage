@@ -15,20 +15,25 @@ import { menuItems, WindowContextProvider } from '@/lib/window'
 import App from './App'
 
 const MENTAL_RESET = {
-  name: 'Mental Reset Mode Active. Ends in 10 minutes. Press Esc to exit.',
+  name: 'Mental Reset Mode. Ends in 10 minutes. Press Esc to exit.',
 }
+
+const START = { name: 'Start Mental Reset Mode' }
 
 /** What the canvas shows since it was last cleared. */
 let texts: string[]
 let lineEnds: { x: number; y: number }[]
 let commands: string[]
 let readWindowFrames: () => unknown
+/** What Rust answers to a press on the circle. */
+let beginMentalReset: () => number | null
 
 beforeEach(() => {
   texts = []
   lineEnds = []
   commands = []
   readWindowFrames = () => [{ x: 100, y: 100, width: 700, height: 480 }]
+  beginMentalReset = () => Date.now()
   vi.useFakeTimers({ toFake: ['Date', 'requestAnimationFrame'] })
   // `subscribe` only listens inside the app.
   Object.assign(globalThis, { isTauri: true })
@@ -71,7 +76,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** Opens the page while Mental Reset Mode is at this second, `null` when it is over. */
+/** Opens the page while Mental Reset Mode is at this second, `null` on the start screen. */
 async function openPageAt(second: number | null): Promise<void> {
   const start = second === null ? null : Date.now() - second * 1000
   mockIPC(
@@ -80,6 +85,7 @@ async function openPageAt(second: number | null): Promise<void> {
       if (command === 'get_visual_mode') return 'mentalreset'
       if (command === 'get_mental_reset_start') return start
       if (command === 'get_window_frames') return readWindowFrames()
+      if (command === 'begin_mental_reset') return beginMentalReset()
       return undefined
     },
     { shouldMockEvents: true },
@@ -103,7 +109,57 @@ async function passSeconds(seconds: number): Promise<void> {
 const pressOption = (): boolean =>
   fireEvent.keyDown(document.body, { key: 'Alt', altKey: true })
 
-test('Mental Reset Mode opens with its end and the way out on screen', async () => {
+test('Mental Reset Mode waits on its start screen until the user presses the circle', async () => {
+  // Arrange
+  await openPageAt(null)
+
+  // Act: nobody presses for longer than the mode takes.
+  await passSeconds(700)
+
+  // Assert
+  expect(screen.getByRole('dialog', MENTAL_RESET)).toBeVisible()
+  expect(screen.getByRole('button', START)).toBeVisible()
+  expect(texts).toEqual([
+    'Mental Reset Mode',
+    'Click to start • Ends in 10 minutes • Press Esc to exit',
+  ])
+  expect(commands).not.toContain('begin_mental_reset')
+})
+
+test('a press on the circle starts the 10 minutes', async () => {
+  // Arrange
+  await openPageAt(null)
+  await passSeconds(60)
+
+  // Act
+  await act(async () => fireEvent.click(screen.getByRole('button', START)))
+  await passSeconds(1)
+
+  // Assert
+  expect(screen.queryByRole('button', START)).not.toBeInTheDocument()
+  expect(texts).toEqual([
+    'Mental Reset Mode Active',
+    'Ends in 10 minutes • Press Esc to exit',
+  ])
+  await passSeconds(95)
+  expect(texts).toEqual(['Your Brain Needs Empty Space'])
+})
+
+test('a press after Esc starts nothing', async () => {
+  // Arrange: Rust has ended the mode, and its event is still on the way.
+  beginMentalReset = () => null
+  await openPageAt(null)
+  await passSeconds(1)
+
+  // Act
+  await act(async () => fireEvent.click(screen.getByRole('button', START)))
+  await passSeconds(1)
+
+  // Assert
+  expect(texts).not.toContain('Mental Reset Mode Active')
+})
+
+test('the words after the press show the end and the way out', async () => {
   await openPageAt(4)
 
   expect(screen.getByRole('dialog', MENTAL_RESET)).toBeVisible()
@@ -117,13 +173,6 @@ test('a reloaded page continues at the same moment', async () => {
   await openPageAt(96)
 
   expect(texts).toEqual(['Your Brain Needs Empty Space'])
-})
-
-test('the screen is black when Mental Reset Mode is already over', async () => {
-  await openPageAt(null)
-
-  expect(screen.getByRole('dialog', MENTAL_RESET)).toBeVisible()
-  expect(texts).toEqual([])
 })
 
 test('moving the pointer shows how to leave until it rests for 4 s', async () => {

@@ -1,10 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import {
+  beginMentalReset,
   getMentalResetStart,
   getWindowFrames,
   type WindowFrame,
 } from '@/app/lib/desktop'
+import { cn } from '@/app/lib/utils'
 
 import {
   answersPointer,
@@ -13,6 +15,7 @@ import {
   planEnding,
   type Scene,
   sceneAt,
+  startScreenAt,
 } from './mental-reset-timeline'
 
 /** Paints one moment on the empty canvas. Called by `MentalReset` for every frame. */
@@ -48,12 +51,16 @@ const paint = (
 /**
  * The 10-minute break on an almost black screen.
  *
- * `App` shows it while the visual mode is `mentalreset`. Rust owns the start,
- * Esc and the end, so this only draws the second that the clock says.
+ * `App` shows it while the visual mode is `mentalreset`. It opens with a start
+ * screen, and the 10 minutes start with a press on its circle. Rust owns the
+ * clock, Esc and the end, so this only draws the second that the clock says.
  */
 export function MentalReset() {
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  /** When the 10 minutes started. `null` on the start screen. */
+  const startRef = useRef<number | null>(null)
+  const [isStartScreen, setIsStartScreen] = useState(false)
 
   // A modal dialog covers the titlebar and the update banner, and nothing behind
   // it can get the focus.
@@ -79,13 +86,18 @@ export function MentalReset() {
     const controller = new AbortController()
     const { signal } = controller
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-    let start: number | null = null
+    let startScreenSince: number | null = null
     let movedAt = -Infinity
     let ending: Ending | null = null
     let hasAskedForFrames = false
 
     const loadStart = async (): Promise<void> => {
-      start = await getMentalResetStart()
+      const start = await getMentalResetStart()
+      if (signal.aborted) return
+      startRef.current = start
+      if (start !== null) return
+      startScreenSince = Date.now()
+      setIsStartScreen(true)
     }
 
     const loadEnding = async (): Promise<void> => {
@@ -102,19 +114,21 @@ export function MentalReset() {
     }
 
     const handleMouseMove = (): void => {
-      if (start === null) return
-      const t = (Date.now() - start) / 1000
+      if (startRef.current === null) return
+      const t = (Date.now() - startRef.current) / 1000
       if (answersPointer(t)) movedAt = t
     }
 
     const draw = (): void => {
       if (signal.aborted) return
       requestAnimationFrame(draw)
-      // The screen stays black until Rust tells the start.
-      if (start === null) return
+      const start = startRef.current
+      // The screen stays black until Rust answers.
+      if (start === null && startScreenSince === null) return
 
-      const t = (Date.now() - start) / 1000
-      if (t >= LINES_START && !hasAskedForFrames) {
+      const now = Date.now()
+      const t = start === null ? null : (now - start) / 1000
+      if (t !== null && t >= LINES_START && !hasAskedForFrames) {
         hasAskedForFrames = true
         loadEnding().catch(console.error)
       }
@@ -131,13 +145,18 @@ export function MentalReset() {
       }
       context.setTransform(scale, 0, 0, scale, 0, 0)
       context.clearRect(0, 0, width, height)
-      const scene = sceneAt(t, {
+      const view = {
         width,
         height,
         movedAt,
+        clock: now / 1000,
         isMotionReduced: reduceMotion.matches,
         ending,
-      })
+      }
+      const scene =
+        t === null
+          ? startScreenAt((now - (startScreenSince ?? now)) / 1000, view)
+          : sceneAt(t, view)
       paint(context, scene, width)
     }
 
@@ -152,17 +171,45 @@ export function MentalReset() {
     }
   }, [])
 
+  /** Starts the 10 minutes. Called by a press on the circle. */
+  const begin = async (): Promise<void> => {
+    const start = await beginMentalReset()
+    // Esc was faster, and Rust already hides the window.
+    if (start === null) return
+    startRef.current = start
+    setIsStartScreen(false)
+  }
+
   return (
     <dialog
       ref={dialogRef}
-      aria-label="Mental Reset Mode Active. Ends in 10 minutes. Press Esc to exit."
+      aria-label="Mental Reset Mode. Ends in 10 minutes. Press Esc to exit."
       // Esc would close the dialog and show the page behind it. Rust ends the mode.
       onCancel={(event) => event.preventDefault()}
       // A modal dialog has a maximum size, a border, padding and a focus ring by default.
-      className="m-0 h-full max-h-none w-full max-w-none border-0 p-0 outline-none
-        cursor-none overflow-hidden bg-black"
+      className={cn(
+        'm-0 h-full max-h-none w-full max-w-none border-0 p-0 outline-none',
+        'overflow-hidden bg-black',
+        // The user needs the cursor to press the circle.
+        isStartScreen ? 'cursor-default' : 'cursor-none',
+      )}
     >
       <canvas ref={canvasRef} className="block size-full" />
+      {/* The canvas draws the circle. This lies over it and takes the press. */}
+      {isStartScreen && (
+        <button
+          type="button"
+          aria-label="Start Mental Reset Mode"
+          onClick={() => {
+            begin().catch((error: unknown) => {
+              console.error('Failed to start the 10 minutes:', error)
+            })
+          }}
+          className="absolute top-1/2 left-1/2 size-18 -translate-x-1/2 -translate-y-1/2
+            cursor-pointer rounded-full outline-none transition-colors
+            hover:bg-white/10 focus-visible:bg-white/10 active:bg-white/20"
+        />
+      )}
     </dialog>
   )
 }

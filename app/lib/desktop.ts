@@ -119,10 +119,18 @@ export const getVisualMode = async (): Promise<VisualMode> =>
 /**
  * Asks when Mental Reset Mode started. Called by `MentalReset` when it opens.
  *
- * @returns Milliseconds since 1970, or `null` when the mode is not running.
+ * @returns Milliseconds since 1970, or `null` while the start screen waits.
  */
 export const getMentalResetStart = async (): Promise<number | null> =>
   invoke('get_mental_reset_start')
+
+/**
+ * Starts the 10 minutes. Called by the circle on the start screen of `MentalReset`.
+ *
+ * @returns The same as {@link getMentalResetStart}. `null` when Esc was faster.
+ */
+export const beginMentalReset = async (): Promise<number | null> =>
+  invoke('begin_mental_reset')
 
 /**
  * Asks where the windows behind Signage are. Called by `MentalReset` for its

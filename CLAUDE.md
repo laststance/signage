@@ -84,7 +84,7 @@ A key architectural feature is the visual mode toggle:
 
 ### Mental Reset Mode
 
-Rust owns the start, the clock, Esc and the end ([src-tauri/src/mental_reset.rs](src-tauri/src/mental_reset.rs)). The page only draws, so Esc and the end work even if the page fails.
+The menu item opens a start screen. The 10 minutes start with a click on its circle (`begin_mental_reset`). Rust owns the clock, Esc and the end ([src-tauri/src/mental_reset.rs](src-tauri/src/mental_reset.rs)). The page only draws, so Esc and the end work even if the page fails.
 
 - [app/components/ui/mental-reset-timeline.ts](app/components/ui/mental-reset-timeline.ts) says what shows at each second. It has no clock, so its tests are plain function calls.
 - At the end, the lines between the stars become the frames of the windows behind Signage. [src-tauri/src/window_frames.rs](src-tauri/src/window_frames.rs) reads only their position, size, layer, opacity and process ID. Never read the titles: they need the Screen Recording permission.

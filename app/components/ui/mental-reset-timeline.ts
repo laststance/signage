@@ -41,6 +41,8 @@ interface View {
   height: number
   /** The second of the last pointer movement, `-Infinity` without one. */
   movedAt: number
+  /** Seconds of any steady clock. The circle breathes with it, also across the press. */
+  clock: number
   /** The Reduce Motion setting of macOS. */
   isMotionReduced: boolean
   /** `null` until the window frames are known. The stars then fade without lines. */
@@ -318,12 +320,15 @@ const triangleAlpha = (t: number): number => 1 - ramp(t, 605, 607.6)
 const motionAt = (t: number, { movedAt }: View): number =>
   1 - ramp(t - movedAt, 1, 4)
 
-/** The circle of the start screen, which turns into the first star. */
-const circleAt = (t: number, view: View): Scene['dots'] => {
+/**
+ * The circle of the start screen, which turns into the first star.
+ *
+ * @param shown - 0 is invisible, 1 is the full circle.
+ * @param turned - 0 is the circle, 1 is the star.
+ */
+const circle = (shown: number, turned: number, view: View): Scene['dots'] => {
   const center = homeOf(FIRST_STAR, view)
-  const shown = ramp(t, 0.8, 2)
-  const turned = ramp(t, 6, SKY_START)
-  const breath = 1 + 0.05 * Math.sin(t * 1.6)
+  const breath = 1 + 0.05 * Math.sin(view.clock * 1.6)
   const haloAlpha = 0.08 * shown * (1 - turned)
 
   // The circle keeps its size and fades out, and the star fades in.
@@ -380,26 +385,51 @@ const skyAt = (t: number, view: View, ending: Ending | null): Scene['dots'] => {
   })
 }
 
+/** A title and a smaller line below the circle. */
+const wordsBelowCircle = (
+  title: string,
+  line: string,
+  shown: number,
+  { height }: View,
+): Scene['texts'] => [
+  {
+    text: title,
+    y: height / 2 + 74,
+    size: 17,
+    weight: 300,
+    alpha: 0.78 * shown,
+  },
+  {
+    text: line,
+    y: height / 2 + 100,
+    size: 13,
+    weight: 400,
+    alpha: 0.5 * shown,
+  },
+]
+
+/** What the start screen says before the press. */
+const invitation = (shown: number, view: View): Scene['texts'] =>
+  wordsBelowCircle(
+    'Mental Reset Mode',
+    'Click to start • Ends in 10 minutes • Press Esc to exit',
+    shown,
+    view,
+  )
+
 /** All texts, also the ones that do not show at `t`. */
 const textsAt = (t: number, view: View): Scene['texts'] => {
   const middle = view.height / 2
-  const startScreen = ramp(t, 1, 2.2) * (1 - ramp(t, 5.4, 7))
 
   return [
-    {
-      text: 'Mental Reset Mode Active',
-      y: middle + 74,
-      size: 17,
-      weight: 300,
-      alpha: 0.78 * startScreen,
-    },
-    {
-      text: 'Ends in 10 minutes • Press Esc to exit',
-      y: middle + 100,
-      size: 13,
-      weight: 400,
-      alpha: 0.5 * startScreen,
-    },
+    // One after the other: both have the same place.
+    ...invitation(1 - ramp(t, 0, 0.3), view),
+    ...wordsBelowCircle(
+      'Mental Reset Mode Active',
+      'Ends in 10 minutes • Press Esc to exit',
+      ramp(t, 0.3, 0.8) * (1 - ramp(t, 5.4, 7)),
+      view,
+    ),
     ...PHRASES.map(({ start, text }) => ({
       text,
       y: middle + 80,
@@ -436,10 +466,27 @@ const linesAt = (t: number, view: View, ending: Ending): Scene['lines'] => {
   return [...triangles, ...frames]
 }
 
+const isVisible = ({ alpha }: { alpha: number }): boolean => alpha > 0.01
+
+/**
+ * Tells what the start screen shows until the user presses the circle.
+ *
+ * `MentalReset` calls it for every frame before the 10 minutes start.
+ *
+ * @param waited - Seconds since the start screen opened. It fades in first.
+ */
+export function startScreenAt(waited: number, view: View): Scene {
+  return {
+    dots: circle(ramp(waited, 0, 0.6), 0, view).filter(isVisible),
+    texts: invitation(ramp(waited, 0.2, 0.8), view).filter(isVisible),
+    lines: [],
+  }
+}
+
 /**
  * Tells what to paint at one moment. `MentalReset` calls it for every frame.
  *
- * @param t - Seconds since the start of Mental Reset Mode.
+ * @param t - Seconds since the press on the circle.
  * @returns Only what is visible.
  *
  * @example
@@ -453,12 +500,13 @@ export function sceneAt(t: number, view: View): Scene {
   if (t >= END) return { dots: [], texts: [], lines: [] }
 
   const ending = view.isMotionReduced ? null : view.ending
-  const isVisible = ({ alpha }: { alpha: number }): boolean => alpha > 0.01
+  const dots =
+    t < SKY_START
+      ? circle(1, ramp(t, 6, SKY_START), view)
+      : skyAt(t, view, ending)
 
   return {
-    dots: (t < SKY_START ? circleAt(t, view) : skyAt(t, view, ending)).filter(
-      isVisible,
-    ),
+    dots: dots.filter(isVisible),
     texts: textsAt(t, view).filter(isVisible),
     lines: ending ? linesAt(t, view, ending).filter(isVisible) : [],
   }

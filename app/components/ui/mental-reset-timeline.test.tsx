@@ -11,12 +11,14 @@ import {
   planEnding,
   sceneAt,
   type Scene,
+  startScreenAt,
 } from './mental-reset-timeline'
 
 const WINDOW = {
   width: 1440,
   height: 900,
   movedAt: -Infinity,
+  clock: 0,
   isMotionReduced: false,
   ending: null,
 }
@@ -38,7 +40,40 @@ const countEnds = (lines: Line[]): number =>
       .map(({ x, y }) => `${x.toFixed(3)},${y.toFixed(3)}`),
   ).size
 
-test('the start screen says that the mode ends in 10 minutes and how to leave', () => {
+test('the start screen says how to start, that it ends in 10 minutes and how to leave', () => {
+  // The same after 1 s and after 10 minutes, because it waits for the press.
+  for (const waited of [1, 600]) {
+    expect(startScreenAt(waited, WINDOW)).toEqual({
+      dots: [
+        { x: 720, y: 450, radius: 34, alpha: 0.08 },
+        { x: 720, y: 450, radius: 17, alpha: 0.22 },
+      ],
+      texts: [
+        {
+          text: 'Mental Reset Mode',
+          y: 524,
+          size: 17,
+          weight: 300,
+          alpha: 0.78,
+        },
+        {
+          text: 'Click to start • Ends in 10 minutes • Press Esc to exit',
+          y: 550,
+          size: 13,
+          weight: 400,
+          alpha: 0.5,
+        },
+      ],
+      lines: [],
+    })
+  }
+})
+
+test('the circle does not jump when the user presses it', () => {
+  expect(sceneAt(0, WINDOW)).toEqual(startScreenAt(1, WINDOW))
+})
+
+test('after the press the words say that the mode is active and how to leave', () => {
   expect(sceneAt(4, WINDOW).texts).toEqual([
     {
       text: 'Mental Reset Mode Active',

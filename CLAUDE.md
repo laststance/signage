@@ -43,6 +43,7 @@ pnpm build:unpack                                               # Build unsigned
    - [windows.rs](src-tauri/src/windows.rs): main window, Settings window, Dock icon
    - [menu.rs](src-tauri/src/menu.rs), [tray.rs](src-tauri/src/tray.rs): app menu and menu bar icon
    - [mental_reset.rs](src-tauri/src/mental_reset.rs), [window_frames.rs](src-tauri/src/window_frames.rs): Mental Reset Mode
+   - [idle.rs](src-tauri/src/idle.rs): opens Mental Reset Mode when nobody uses the Mac
    - [shortcuts.rs](src-tauri/src/shortcuts.rs): global shortcut
    - [settings.rs](src-tauri/src/settings.rs): `settings.json`, with the import from 1.x
    - [login_item.rs](src-tauri/src/login_item.rs): Start at Login
@@ -90,6 +91,8 @@ The menu item opens a start screen. The 10 minutes start with a click on its cir
 - At the end, the lines between the stars become the frames of the windows behind Signage. [src-tauri/src/window_frames.rs](src-tauri/src/window_frames.rs) reads only their position, size, layer, opacity and process ID. Never read the titles: they need the Screen Recording permission.
 - `set_simple_fullscreen` takes the keyboard away from the page, so `Webview::set_focus` must follow each call.
 - Debug builds start at a later second with `SIGNAGE_MENTAL_RESET_START=590`, so a check of the end does not take 10 minutes.
+- With **Open Mental Reset Mode when idle** on, [src-tauri/src/idle.rs](src-tauri/src/idle.rs) opens the start screen. It never starts the 10 minutes, because nobody is there to watch. The idle time counts from the last input or the last busy moment: the mode is on, the screen is locked or off, an app keeps the display on, or the microphone is in use. Add only macOS calls that need no permission.
+- Debug builds replace the minutes with `SIGNAGE_IDLE_SECONDS=20`. The setting must still be on.
 
 ### Dock Icon
 

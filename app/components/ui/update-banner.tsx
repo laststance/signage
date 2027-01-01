@@ -223,10 +223,7 @@ export function UpdateBanner({ demoState }: UpdateBannerProps) {
                 }}
               />
             ) : state === 'ready' ? (
-              <RefreshCw
-                className="size-5 text-emerald-400"
-                aria-hidden="true"
-              />
+              <RefreshCw className="size-5 text-white" aria-hidden="true" />
             ) : state === 'error' ? (
               <X className="size-5 text-red-400" aria-hidden="true" />
             ) : (
@@ -279,12 +276,11 @@ export function UpdateBanner({ demoState }: UpdateBannerProps) {
                 className={cn(
                   // Size: compact height for desktop (32px)
                   'h-8 min-w-[72px] px-3',
-                  // Colors: emerald for positive action
-                  'bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700',
-                  'text-white font-medium text-sm',
+                  'bg-white hover:bg-zinc-100 active:bg-zinc-200',
+                  'text-zinc-950 font-medium text-sm',
                   // Focus state for keyboard navigation
                   'focus-visible:outline-none focus-visible:ring-2',
-                  'focus-visible:ring-emerald-400 focus-visible:ring-offset-2',
+                  'focus-visible:ring-white focus-visible:ring-offset-2',
                   'focus-visible:ring-offset-zinc-900',
                   // Transition
                   'transition-colors duration-150',

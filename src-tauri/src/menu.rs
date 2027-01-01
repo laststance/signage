@@ -89,6 +89,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let mut tray_menu = MenuBuilder::new(app)
         .item(&toggle_item(app)?)
         .item(&settings_item(app)?)
+        .item(&check_for_updates_item(app)?)
         .separator();
     for (_, item) in &tray_modes {
         tray_menu = tray_menu.item(item);
@@ -115,7 +116,13 @@ pub fn rebuild(app: &AppHandle) {
 
 fn app_menu(app: &AppHandle, modes: &[ModeItem]) -> tauri::Result<Menu<Wry>> {
     let mut signage = SubmenuBuilder::new(app, "Signage")
-        .about(None)
+        .about(Some(tauri::menu::AboutMetadata {
+            name: Some("Signage".into()),
+            version: Some(app.package_info().version.to_string()),
+            icon: app.default_window_icon().cloned(),
+            credits: Some("Created by Ryota Murakami\nLaststance · laststance.io".into()),
+            ..Default::default()
+        }))
         .separator()
         .item(&toggle_item(app)?)
         .separator()
@@ -151,14 +158,9 @@ fn app_menu(app: &AppHandle, modes: &[ModeItem]) -> tauri::Result<Menu<Wry>> {
         .item(&PredefinedMenuItem::bring_all_to_front(app, None)?)
         .build()?;
     let help = SubmenuBuilder::new(app, "Help")
-        .item(&item(
-            app,
-            Action::CheckForUpdates,
-            "Check for Updates…",
-            None,
-        )?)
+        .item(&check_for_updates_item(app)?)
         .separator()
-        .item(&item(app, Action::OpenWebsite, "About Signage", None)?)
+        .item(&item(app, Action::OpenWebsite, "Laststance.io", None)?)
         .build()?;
 
     window.set_as_windows_menu_for_nsapp()?;
@@ -215,6 +217,10 @@ fn item(
 
 fn settings_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
     item(app, Action::OpenSettings, "Settings…", Some("Command+,"))
+}
+
+fn check_for_updates_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
+    item(app, Action::CheckForUpdates, "Check for Updates…", None)
 }
 
 fn toggle_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
@@ -284,7 +290,7 @@ pub fn run(app: &AppHandle, action: Action, window: Option<WebviewWindow>) {
         // or mode shows.
         Action::OpenSettings => {
             mental_reset::stop(app);
-            windows::open_settings(app);
+            windows::open_settings(app, windows::SettingsTarget::Default);
         }
         Action::DefaultMode => {
             mental_reset::stop(app);
@@ -295,7 +301,11 @@ pub fn run(app: &AppHandle, action: Action, window: Option<WebviewWindow>) {
             visual_mode::set(app, VisualMode::BlackMirror);
         }
         Action::MentalResetMode => mental_reset::start(app),
-        Action::CheckForUpdates => updater::check_in_background(app),
+        Action::CheckForUpdates => {
+            mental_reset::stop(app);
+            windows::open_settings(app, windows::SettingsTarget::Updates);
+            updater::check_in_background(app);
+        }
         Action::OpenWebsite => {
             if let Err(error) = app.opener().open_url("https://laststance.io", None::<&str>) {
                 log::error!("Failed to open the website: {error}");

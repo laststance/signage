@@ -56,6 +56,7 @@ fn main() {
             commands::begin_mental_reset,
             commands::get_window_frames,
             commands::run_action,
+            commands::get_update_status,
             commands::check_for_updates,
             commands::install_update,
         ])

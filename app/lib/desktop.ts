@@ -46,9 +46,17 @@ export interface UpdateProgress {
   total: number
 }
 
+export type UpdateStatus =
+  | { state: 'idle' | 'checking' | 'current' }
+  | { state: 'available' | 'ready'; version: string }
+  | { state: 'downloading'; percent: number | null }
+  | { state: 'error'; message: string }
+
 /** Events that Rust sends, with their payloads. */
 interface DesktopEvents {
   'visual-mode-changed': VisualMode
+  'show-updates': null
+  'update-status': UpdateStatus
   'update-checking': null
   'update-available': UpdateInfo
   'update-not-available': null
@@ -169,9 +177,12 @@ export const getWindowFrames = async (): Promise<WindowFrame[]> =>
 export const runAction = async (action: TitlebarAction): Promise<void> =>
   invoke('run_action', { action })
 
-/** Looks for a new version. Called by **Retry** in the update banner. */
-export const checkForUpdates = async (): Promise<void> =>
-  invoke('check_for_updates')
+export const getUpdateStatus = async (): Promise<UpdateStatus> =>
+  invoke('get_update_status')
+
+/** The banner retries the download. Settings can ask for a preview first. */
+export const checkForUpdates = async (download = true): Promise<void> =>
+  invoke('check_for_updates', { download })
 
 /** Installs the update and restarts. Called by **Restart** in the update banner. */
 export const installUpdate = async (): Promise<void> => invoke('install_update')

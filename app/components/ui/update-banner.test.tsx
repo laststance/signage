@@ -94,6 +94,16 @@ test('a failed update shows the reason and Retry checks again', async () => {
   expect(commands).toEqual(['check_for_updates'])
 })
 
+test('a new check clears the previous error before any download starts', async () => {
+  await send('update-error', 'Offline')
+  expect(screen.getByRole('status')).toHaveTextContent('Offline')
+
+  await send('update-checking')
+  await waitFor(() =>
+    expect(screen.queryByRole('status')).not.toBeInTheDocument(),
+  )
+})
+
 test('a failed download replaces its progress with the reason', async () => {
   // Arrange
   await send('update-progress', {

@@ -24,9 +24,11 @@ import {
   setMentalResetAfterIdleMinutes,
   setShowInMenuBar,
   setStartAtLogin,
+  subscribe,
   type Settings,
 } from '@/app/lib/desktop'
 
+import AboutSignage from './AboutSignage'
 import ShortcutInput, { useShortcutLabel } from './ShortcutInput'
 
 /** Shown for a moment, until the Rust core answers. */
@@ -39,11 +41,19 @@ const INITIAL_SETTINGS: Settings = {
 }
 
 export default function SettingsPage() {
+  const [section, setSection] = useState(() =>
+    window.location.hash === '#updates' ? 'About Signage' : 'General',
+  )
   const [settings, setSettings] = useState(INITIAL_SETTINGS)
   const [originalSettings, setOriginalSettings] = useState(INITIAL_SETTINGS)
   const [isSaving, setIsSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [currentShortcut] = useShortcutLabel(originalSettings.toggleShortcut)
+
+  useEffect(
+    () => subscribe('show-updates', () => setSection('About Signage')),
+    [],
+  )
 
   // Load current settings on mount
   useEffect(() => {
@@ -209,172 +219,183 @@ export default function SettingsPage() {
     settings.toggleShortcut !== originalSettings.toggleShortcut
 
   return (
-    <div className="min-h-screen bg-background p-6">
-      <div className="max-w-lg mx-auto space-y-6">
-        {/* Header */}
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Configure your Signage preferences
-          </p>
+    <div className="mx-auto max-w-lg px-5 pb-5">
+      <nav
+        aria-label="Settings"
+        className="sticky top-0 z-10 flex justify-center bg-background py-4"
+      >
+        <div className="flex rounded-lg bg-muted p-1">
+          {['General', 'About Signage'].map((name) => (
+            <button
+              key={name}
+              aria-pressed={section === name}
+              className="min-w-32 rounded-md px-3 py-1 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-white/15 aria-pressed:text-white aria-pressed:shadow-sm"
+              onClick={() => setSection(name)}
+            >
+              {name}
+            </button>
+          ))}
         </div>
+      </nav>
+      {section === 'About Signage' ? (
+        <AboutSignage />
+      ) : (
+        <div className="space-y-4">
+          {/* General Section */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">General</CardTitle>
+              <CardDescription>
+                Control how Signage appears and behaves on your system.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {/* Show in Menu Bar */}
+              <div className="flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <Label htmlFor="show-in-menu-bar">Show in menu bar</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Display Signage icon in the macOS menu bar
+                  </p>
+                </div>
+                <Switch
+                  id="show-in-menu-bar"
+                  checked={settings.showInMenuBar}
+                  onCheckedChange={handleShowInMenuBarChange}
+                />
+              </div>
 
-        <Separator />
+              <Separator />
 
-        {/* General Section */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">General</CardTitle>
-            <CardDescription>
-              Control how Signage appears and behaves on your system.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {/* Show in Menu Bar */}
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label htmlFor="show-in-menu-bar">Show in menu bar</Label>
+              {/* Hide App Icon */}
+              <div className="flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <Label htmlFor="hide-app-icon">Hide App Icon</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Hide Signage from the Dock when not in use
+                  </p>
+                </div>
+                <Switch
+                  id="hide-app-icon"
+                  checked={settings.hideAppIcon}
+                  onCheckedChange={handleHideAppIconChange}
+                />
+              </div>
+
+              <Separator />
+
+              {/* Start at Login */}
+              <div className="flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <Label htmlFor="start-at-login">Start at Login</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Launch Signage automatically when you log in
+                  </p>
+                </div>
+                <Switch
+                  id="start-at-login"
+                  checked={settings.startAtLogin}
+                  onCheckedChange={handleStartAtLoginChange}
+                />
+              </div>
+
+              <Separator />
+
+              {/* Open Mental Reset Mode when idle */}
+              <div className="flex items-center justify-between gap-4">
+                <div className="space-y-0.5">
+                  <Label htmlFor="mental-reset-after-idle">
+                    Open Mental Reset Mode when idle
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Shows the start screen after this time without input. Waits
+                    while a video, a call or another app keeps the display on.
+                  </p>
+                </div>
+                <select
+                  id="mental-reset-after-idle"
+                  value={settings.mentalResetAfterIdleMinutes}
+                  onChange={handleIdleMinutesChange}
+                  className="h-9 shrink-0 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <option value={0}>Off</option>
+                  <option value={5}>5 minutes</option>
+                  <option value={10}>10 minutes</option>
+                  <option value={15}>15 minutes</option>
+                  <option value={30}>30 minutes</option>
+                </select>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Keyboard Shortcuts Section */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Keyboard Shortcuts</CardTitle>
+              <CardDescription>
+                Customize global keyboard shortcuts that work even when other
+                apps are active.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="toggle-shortcut">Toggle Signage</Label>
+                <ShortcutInput
+                  value={settings.toggleShortcut}
+                  onChange={handleShortcutChange}
+                />
                 <p className="text-xs text-muted-foreground">
-                  Display Signage icon in the macOS menu bar
+                  Click the input field and press your desired key combination.
+                  Use modifier keys (⌘, ⇧, ⌥) with a letter, number, or function
+                  key.
                 </p>
               </div>
-              <Switch
-                id="show-in-menu-bar"
-                checked={settings.showInMenuBar}
-                onCheckedChange={handleShowInMenuBarChange}
-              />
+
+              <div className="flex items-center gap-2 pt-2">
+                <div className="text-sm text-muted-foreground">
+                  Current: <span className="font-mono">{currentShortcut}</span>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Save Message */}
+          {saveMessage && (
+            <div
+              className={`text-sm p-3 rounded-md ${
+                saveMessage.includes('success') || saveMessage.includes('reset')
+                  ? 'bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400'
+                  : 'bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-400'
+              }`}
+            >
+              {saveMessage}
             </div>
+          )}
 
-            <Separator />
+          {/* Action Buttons */}
+          <div className="flex flex-wrap gap-2 justify-between items-center">
+            <Button variant="outline" onClick={handleReset} disabled={isSaving}>
+              Reset to Default
+            </Button>
 
-            {/* Hide App Icon */}
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label htmlFor="hide-app-icon">Hide App Icon</Label>
-                <p className="text-xs text-muted-foreground">
-                  Hide Signage from the Dock when not in use
-                </p>
-              </div>
-              <Switch
-                id="hide-app-icon"
-                checked={settings.hideAppIcon}
-                onCheckedChange={handleHideAppIconChange}
-              />
-            </div>
-
-            <Separator />
-
-            {/* Start at Login */}
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label htmlFor="start-at-login">Start at Login</Label>
-                <p className="text-xs text-muted-foreground">
-                  Launch Signage automatically when you log in
-                </p>
-              </div>
-              <Switch
-                id="start-at-login"
-                checked={settings.startAtLogin}
-                onCheckedChange={handleStartAtLoginChange}
-              />
-            </div>
-
-            <Separator />
-
-            {/* Open Mental Reset Mode when idle */}
-            <div className="flex items-center justify-between gap-4">
-              <div className="space-y-0.5">
-                <Label htmlFor="mental-reset-after-idle">
-                  Open Mental Reset Mode when idle
-                </Label>
-                <p className="text-xs text-muted-foreground">
-                  Shows the start screen after this time without input. Waits
-                  while a video, a call or another app keeps the display on.
-                </p>
-              </div>
-              <select
-                id="mental-reset-after-idle"
-                value={settings.mentalResetAfterIdleMinutes}
-                onChange={handleIdleMinutesChange}
-                className="h-9 shrink-0 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            <div className="flex gap-2">
+              <Button
+                variant="ghost"
+                onClick={handleCancel}
+                disabled={!shortcutHasChanges || isSaving}
               >
-                <option value={0}>Off</option>
-                <option value={5}>5 minutes</option>
-                <option value={10}>10 minutes</option>
-                <option value={15}>15 minutes</option>
-                <option value={30}>30 minutes</option>
-              </select>
+                Cancel
+              </Button>
+              <Button
+                onClick={handleSave}
+                disabled={!shortcutHasChanges || isSaving}
+              >
+                {isSaving ? 'Saving...' : 'Save Changes'}
+              </Button>
             </div>
-          </CardContent>
-        </Card>
-
-        {/* Keyboard Shortcuts Section */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Keyboard Shortcuts</CardTitle>
-            <CardDescription>
-              Customize global keyboard shortcuts that work even when other apps
-              are active.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="toggle-shortcut">Toggle Signage</Label>
-              <ShortcutInput
-                value={settings.toggleShortcut}
-                onChange={handleShortcutChange}
-              />
-              <p className="text-xs text-muted-foreground">
-                Click the input field and press your desired key combination.
-                Use modifier keys (⌘, ⇧, ⌥) with a letter, number, or function
-                key.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 pt-2">
-              <div className="text-sm text-muted-foreground">
-                Current: <span className="font-mono">{currentShortcut}</span>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Save Message */}
-        {saveMessage && (
-          <div
-            className={`text-sm p-3 rounded-md ${
-              saveMessage.includes('success') || saveMessage.includes('reset')
-                ? 'bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400'
-                : 'bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-400'
-            }`}
-          >
-            {saveMessage}
-          </div>
-        )}
-
-        {/* Action Buttons */}
-        <div className="flex justify-between items-center pt-4">
-          <Button variant="outline" onClick={handleReset} disabled={isSaving}>
-            Reset to Default
-          </Button>
-
-          <div className="flex gap-2">
-            <Button
-              variant="ghost"
-              onClick={handleCancel}
-              disabled={!shortcutHasChanges || isSaving}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleSave}
-              disabled={!shortcutHasChanges || isSaving}
-            >
-              {isSaving ? 'Saving...' : 'Save Changes'}
-            </Button>
           </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

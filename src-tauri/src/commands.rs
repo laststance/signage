@@ -137,10 +137,15 @@ pub fn run_action(app: AppHandle, window: WebviewWindow, action: menu::Action) {
     menu::run(&app, action, Some(window));
 }
 
-/// Handles **Retry** in the update banner.
 #[tauri::command]
-pub async fn check_for_updates(app: AppHandle) {
-    updater::check(&app).await;
+pub fn get_update_status(app: AppHandle) -> updater::Status {
+    updater::status(&app)
+}
+
+/// Settings can check first and offer the download separately.
+#[tauri::command]
+pub async fn check_for_updates(app: AppHandle, download: bool) {
+    updater::check(&app, download).await;
 }
 
 /// Handles **Restart** in the update banner.

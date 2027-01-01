@@ -15,7 +15,7 @@ A macOS screensaver app with an interactive WebGL fluid. Built with Tauri 2, Rea
 
 - 🌊 Default Mode - The pointer moves the fluid
 - ⬛ Black Mirror Mode - A black screen
-- ✨ Mental Reset Mode - A 10-minute break under slowly appearing stars. A click on the circle starts it, it ends by itself, and Esc ends it at any time
+- ✨ Mental Reset Mode - A 10-minute break under slowly appearing stars. A click on the circle starts it, a gauge at the bottom shows how much of the 10 minutes has passed, it ends by itself, and Esc ends it at any time
 - 💤 Open Mental Reset Mode when idle, optional - Shows its start screen after 5, 10, 15 or 30 minutes without input. It waits while a video, a call or another app keeps the display on. Choose a time shorter than the one after which macOS turns the display off
 - ⌨️ Global shortcut - Shows and hides Signage from any app
 - 🧭 Menu bar icon, hidden Dock icon and Start at Login, all optional

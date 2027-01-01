@@ -1,7 +1,7 @@
 /**
- * protects=what Mental Reset Mode shows at each moment; fails_when=words, stars or
- * lines come at the wrong time or in the wrong place; no_claim=the canvas that
- * paints it and how bright it looks on a real display.
+ * protects=what Mental Reset Mode shows at each moment; fails_when=words, stars,
+ * lines or the gauge come at the wrong time or in the wrong place; no_claim=the
+ * canvas that paints it and how bright it looks on a real display.
  */
 import { expect, test } from 'vitest'
 
@@ -65,6 +65,7 @@ test('the start screen says how to start, that it ends in 10 minutes and how to 
         },
       ],
       lines: [],
+      gauge: null,
     })
   }
 })
@@ -99,12 +100,48 @@ test('the circle shrinks into the first star after the words are gone', () => {
     { x: 720, y: 450, radius: 17, alpha: 0.22 },
   ])
 
-  // Second 8: one star in the middle of the screen, and no words.
+  // Second 8: one star in the middle of the screen, the gauge, and no words.
   expect(sceneAt(8, WINDOW)).toEqual({
     dots: [{ x: 720, y: 450, radius: 1.5, alpha: 1 }],
     texts: [],
     lines: [],
+    gauge: {
+      x: 556,
+      y: 818,
+      width: 328,
+      height: 22,
+      filled: expect.closeTo(0.0133, 4),
+      alpha: 1,
+    },
   })
+})
+
+test('the gauge at the bottom center fills up in 10 minutes', () => {
+  // Arrange: 556 px are free on its left and right, and 60 px below it.
+  const place = { x: 556, y: 818, width: 328, height: 22, alpha: 1 }
+
+  // Assert
+  expect(sceneAt(1, WINDOW).gauge).toEqual({
+    ...place,
+    filled: expect.closeTo(0, 2),
+  })
+  expect(sceneAt(300, WINDOW).gauge).toEqual({ ...place, filled: 0.5 })
+  expect(sceneAt(600, WINDOW).gauge).toEqual({ ...place, filled: 1 })
+})
+
+test('the gauge fades in after the press and is gone before the stars travel', () => {
+  // The start screen has no gauge, however long it waits.
+  expect(startScreenAt(1, WINDOW).gauge).toBeNull()
+  expect(startScreenAt(600, WINDOW).gauge).toBeNull()
+
+  expect(sceneAt(0.3, WINDOW).gauge).toBeNull()
+  expect(sceneAt(0.55, WINDOW).gauge?.alpha).toBeCloseTo(0.5)
+  expect(sceneAt(0.8, WINDOW).gauge?.alpha).toBe(1)
+
+  // It stays full while it fades out.
+  expect(sceneAt(601, WINDOW).gauge).toMatchObject({ filled: 1, alpha: 0.5 })
+  expect(sceneAt(602, WINDOW).gauge).toBeNull()
+  expect(sceneAt(604, WINDOW).gauge).toBeNull()
 })
 
 test('more stars show the more time has passed', () => {
@@ -289,14 +326,24 @@ test('a window that touches the edge of the screen keeps its outline in view', (
 
 test('the stars still fade when the window frames never arrive', () => {
   expect(sceneAt(604, WINDOW).dots).toHaveLength(280)
-  expect(sceneAt(608, WINDOW)).toEqual({ dots: [], texts: [], lines: [] })
+  expect(sceneAt(608, WINDOW)).toEqual({
+    dots: [],
+    texts: [],
+    lines: [],
+    gauge: null,
+  })
 })
 
-test('a Mac that wakes up after the end shows a black screen, not the outlines', () => {
+test('a Mac that wakes up after the end shows a black screen, without outlines or gauge', () => {
   // Arrange
   const frames = [{ x: 100, y: 100, width: 700, height: 480 }]
   const view = { ...WINDOW, ending: planEnding(frames, 1440, 900) }
 
   // Act and assert
-  expect(sceneAt(5000, view)).toEqual({ dots: [], texts: [], lines: [] })
+  expect(sceneAt(5000, view)).toEqual({
+    dots: [],
+    texts: [],
+    lines: [],
+    gauge: null,
+  })
 })

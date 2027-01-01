@@ -23,6 +23,7 @@ const START = { name: 'Start Mental Reset Mode' }
 /** What the canvas shows since it was last cleared. */
 let texts: string[]
 let lineEnds: { x: number; y: number }[]
+let roundRects: { x: number; y: number; width: number; height: number }[]
 let commands: string[]
 let readWindowFrames: () => unknown
 /** What Rust answers to a press on the circle. */
@@ -31,6 +32,7 @@ let beginMentalReset: () => number | null
 beforeEach(() => {
   texts = []
   lineEnds = []
+  roundRects = []
   commands = []
   readWindowFrames = () => [{ x: 100, y: 100, width: 700, height: 480 }]
   beginMentalReset = () => Date.now()
@@ -44,9 +46,12 @@ beforeEach(() => {
       clearRect: () => {
         texts = []
         lineEnds = []
+        roundRects = []
       },
       fillText: (text: string) => texts.push(text),
       lineTo: (x: number, y: number) => lineEnds.push({ x, y }),
+      roundRect: (x: number, y: number, width: number, height: number) =>
+        roundRects.push({ x, y, width, height }),
     },
     {
       get: (target, name) =>
@@ -173,6 +178,28 @@ test('a reloaded page continues at the same moment', async () => {
   await openPageAt(96)
 
   expect(texts).toEqual(['Your Brain Needs Empty Space'])
+})
+
+test('the gauge at the bottom gets longer as the 10 minutes pass', async () => {
+  // Arrange: the filled part lies on top, so it comes last.
+  await openPageAt(300)
+  expect(roundRects.at(-1)).toEqual({
+    x: 562,
+    y: 824,
+    width: expect.closeTo(163, 0),
+    height: 10,
+  })
+
+  // Act
+  await passSeconds(30)
+
+  // Assert
+  expect(roundRects.at(-1)).toEqual({
+    x: 562,
+    y: 824,
+    width: expect.closeTo(178.3, 0),
+    height: 10,
+  })
 })
 
 test('moving the pointer shows how to leave until it rests for 4 s', async () => {

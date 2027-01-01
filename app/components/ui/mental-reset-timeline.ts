@@ -49,6 +49,15 @@ interface View {
   ending: Ending | null
 }
 
+/** Shows how much of the 10 minutes has passed. `x` and `y` are its top left corner. */
+export interface Gauge extends Point {
+  width: number
+  height: number
+  /** 0 is empty, 1 is full. */
+  filled: number
+  alpha: number
+}
+
 /** Everything to paint. Lengths are page pixels, `alpha` runs from 0 to 1. */
 export interface Scene {
   dots: (Point & { radius: number; alpha: number })[]
@@ -61,6 +70,8 @@ export interface Scene {
     alpha: number
   }[]
   lines: { from: Point; to: Point; alpha: number }[]
+  /** `null` while it does not show. */
+  gauge: Gauge | null
 }
 
 const SKY_START = 8
@@ -70,6 +81,11 @@ const TRAVEL_START = 604
 const TRAVEL_LENGTH = 3.4
 const MAX_TRAVEL_DELAY = 0.8
 const END = 610.5
+
+const GAUGE_WIDTH = 328
+const GAUGE_HEIGHT = 22
+/** Leaves room for "Press Esc to exit" below the gauge. */
+const GAUGE_BOTTOM = 60
 
 const PHRASES = [
   { start: 90, text: 'Your Brain Needs Empty Space' },
@@ -469,6 +485,24 @@ const linesAt = (t: number, view: View, ending: Ending): Scene['lines'] => {
 const isVisible = ({ alpha }: { alpha: number }): boolean => alpha > 0.01
 
 /**
+ * The gauge at the bottom center, full at the end of the 10 minutes.
+ *
+ * `sceneAt` calls it. The gauge comes with the words after the press and is gone
+ * before the stars travel.
+ */
+const gaugeAt = (t: number, { width, height }: View): Gauge | null => {
+  const gauge = {
+    x: (width - GAUGE_WIDTH) / 2,
+    y: height - GAUGE_BOTTOM - GAUGE_HEIGHT,
+    width: GAUGE_WIDTH,
+    height: GAUGE_HEIGHT,
+    filled: clamp(t / LINES_START),
+    alpha: ramp(t, 0.3, 0.8) * (1 - ramp(t, LINES_START, LINES_START + 2)),
+  }
+  return isVisible(gauge) ? gauge : null
+}
+
+/**
  * Tells what the start screen shows until the user presses the circle.
  *
  * `MentalReset` calls it for every frame before the 10 minutes start.
@@ -480,6 +514,7 @@ export function startScreenAt(waited: number, view: View): Scene {
     dots: circle(ramp(waited, 0, 0.6), 0, view).filter(isVisible),
     texts: invitation(ramp(waited, 0.2, 0.8), view).filter(isVisible),
     lines: [],
+    gauge: null,
   }
 }
 
@@ -497,7 +532,7 @@ export function startScreenAt(waited: number, view: View): Scene {
 export function sceneAt(t: number, view: View): Scene {
   // Rust hides the window at this moment. After a long sleep it does so up to
   // 1 s late, and the window frames must not flash in that second.
-  if (t >= END) return { dots: [], texts: [], lines: [] }
+  if (t >= END) return { dots: [], texts: [], lines: [], gauge: null }
 
   const ending = view.isMotionReduced ? null : view.ending
   const dots =
@@ -509,5 +544,6 @@ export function sceneAt(t: number, view: View): Scene {
     dots: dots.filter(isVisible),
     texts: textsAt(t, view).filter(isVisible),
     lines: ending ? linesAt(t, view, ending).filter(isVisible) : [],
+    gauge: gaugeAt(t, view),
   }
 }

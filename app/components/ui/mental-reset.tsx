@@ -11,6 +11,7 @@ import { cn } from '@/app/lib/utils'
 import {
   answersPointer,
   type Ending,
+  type Gauge,
   LINES_START,
   planEnding,
   type Scene,
@@ -18,10 +19,53 @@ import {
   startScreenAt,
 } from './mental-reset-timeline'
 
+const GAUGE_PADDING = 6
+
+/**
+ * Paints the gauge as three pills: shell, track and the filled part.
+ *
+ * Called by `paint` while the gauge shows. The colors are opaque, so no star
+ * shines through.
+ */
+const paintGauge = (
+  context: CanvasRenderingContext2D,
+  { x, y, width, height, filled, alpha }: Gauge,
+): void => {
+  const trackX = x + GAUGE_PADDING
+  const trackY = y + GAUGE_PADDING
+  const trackWidth = width - 2 * GAUGE_PADDING
+  const trackHeight = height - 2 * GAUGE_PADDING
+  // An empty gauge shows a dot, because a shorter pill has no round ends.
+  const filledWidth = trackHeight + (trackWidth - trackHeight) * filled
+
+  context.globalAlpha = alpha
+
+  // Half a pixel inside, so the 1 px border does not go over the edge.
+  context.beginPath()
+  context.roundRect(x + 0.5, y + 0.5, width - 1, height - 1, (height - 1) / 2)
+  context.fillStyle = 'rgb(26, 26, 26)'
+  context.fill()
+  context.lineWidth = 1
+  context.strokeStyle = 'rgb(54, 54, 54)'
+  context.stroke()
+
+  context.beginPath()
+  context.roundRect(trackX, trackY, trackWidth, trackHeight, trackHeight / 2)
+  context.fillStyle = 'rgb(14, 14, 14)'
+  context.fill()
+
+  context.beginPath()
+  context.roundRect(trackX, trackY, filledWidth, trackHeight, trackHeight / 2)
+  context.fillStyle = 'rgb(182, 187, 193)'
+  context.fill()
+
+  context.globalAlpha = 1
+}
+
 /** Paints one moment on the empty canvas. Called by `MentalReset` for every frame. */
 const paint = (
   context: CanvasRenderingContext2D,
-  { dots, texts, lines }: Scene,
+  { dots, texts, lines, gauge }: Scene,
   width: number,
 ): void => {
   for (const { x, y, radius, alpha } of dots) {
@@ -30,6 +74,9 @@ const paint = (
     context.arc(x, y, radius, 0, 2 * Math.PI)
     context.fill()
   }
+
+  // After the dots, so it covers the stars behind it.
+  if (gauge) paintGauge(context, gauge)
 
   context.textAlign = 'center'
   for (const { text, y, size, weight, alpha } of texts) {

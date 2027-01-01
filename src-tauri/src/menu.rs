@@ -89,6 +89,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let mut tray_menu = MenuBuilder::new(app)
         .item(&toggle_item(app)?)
         .item(&settings_item(app)?)
+        .item(&check_for_updates_item(app)?)
         .separator();
     for (_, item) in &tray_modes {
         tray_menu = tray_menu.item(item);
@@ -157,12 +158,7 @@ fn app_menu(app: &AppHandle, modes: &[ModeItem]) -> tauri::Result<Menu<Wry>> {
         .item(&PredefinedMenuItem::bring_all_to_front(app, None)?)
         .build()?;
     let help = SubmenuBuilder::new(app, "Help")
-        .item(&item(
-            app,
-            Action::CheckForUpdates,
-            "Check for Updates…",
-            None,
-        )?)
+        .item(&check_for_updates_item(app)?)
         .separator()
         .item(&item(app, Action::OpenWebsite, "Laststance.io", None)?)
         .build()?;
@@ -221,6 +217,10 @@ fn item(
 
 fn settings_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
     item(app, Action::OpenSettings, "Settings…", Some("Command+,"))
+}
+
+fn check_for_updates_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
+    item(app, Action::CheckForUpdates, "Check for Updates…", None)
 }
 
 fn toggle_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {

@@ -18,7 +18,7 @@ use tauri::{
 use crate::{mental_reset, menu};
 
 pub const MAIN_WINDOW: &str = "main";
-const SETTINGS_WINDOW: &str = "settings";
+pub const SETTINGS_WINDOW: &str = "settings";
 
 /// Places the window buttons where Signage 1.x had them.
 const TRAFFIC_LIGHT_POSITION: LogicalPosition<f64> = LogicalPosition { x: 12.0, y: 20.0 };
@@ -126,7 +126,9 @@ pub fn open_settings(app: &AppHandle) {
         WebviewUrl::App("settings.html".into()),
     )
     .title("Signage Settings")
-    .inner_size(480.0, 620.0)
+    .theme(Some(tauri::Theme::Dark))
+    .background_color(Color(24, 24, 24, 255))
+    .inner_size(520.0, 660.0)
     .min_inner_size(400.0, 500.0)
     .minimizable(false)
     .maximizable(false)

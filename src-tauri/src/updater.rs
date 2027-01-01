@@ -10,11 +10,15 @@ use std::{
 use serde::Serialize;
 use tauri::{
     window::{ProgressBarState, ProgressBarStatus},
-    AppHandle, Manager,
+    AppHandle, Emitter, Manager,
 };
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::{app_bundle, events::send, windows::MAIN_WINDOW};
+use crate::{
+    app_bundle,
+    events::send,
+    windows::{MAIN_WINDOW, SETTINGS_WINDOW},
+};
 
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(5);
 const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
@@ -35,6 +39,7 @@ pub struct Download {
 /// Generic, so tests need no real [`Update`].
 pub struct UpdateState<T> {
     busy: bool,
+    status: Status,
     ready: Option<(String, T)>,
 }
 
@@ -42,6 +47,7 @@ impl<T> Default for UpdateState<T> {
     fn default() -> Self {
         Self {
             busy: false,
+            status: Status::Idle,
             ready: None,
         }
     }
@@ -124,6 +130,49 @@ impl UpdateProgress {
     }
 }
 
+/// Settings may open halfway through a background download.
+#[derive(Clone, Default, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum Status {
+    #[default]
+    Idle,
+    Checking,
+    Current,
+    Available {
+        version: String,
+    },
+    Downloading {
+        percent: Option<f64>,
+    },
+    Ready {
+        version: String,
+    },
+    Error {
+        message: String,
+    },
+}
+
+pub fn status(app: &AppHandle) -> Status {
+    state(app, |state| state.status.clone())
+}
+
+fn report(app: &AppHandle, status: Status) {
+    state(app, |state| state.status = status.clone());
+    if let Err(error) = app.emit_to(SETTINGS_WINDOW, "update-status", status) {
+        log::warn!("Failed to notify Settings: {error}");
+    }
+}
+
+fn failed(app: &AppHandle, message: String) {
+    report(
+        app,
+        Status::Error {
+            message: message.clone(),
+        },
+    );
+    send(app, "update-error", message);
+}
+
 /// Starts the update checks. `main.rs` calls this once at launch.
 ///
 /// Development builds skip them, so a test build does not replace itself.
@@ -135,7 +184,7 @@ pub fn start(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
-            check(&app).await;
+            check(&app, true).await;
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
     });
@@ -144,32 +193,40 @@ pub fn start(app: &AppHandle) {
 /// Checks now without blocking the menu that asked for it.
 pub fn check_in_background(app: &AppHandle) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move { check(&app).await });
+    tauri::async_runtime::spawn(async move { check(&app, true).await });
 }
 
-/// Looks for a new version and downloads it.
+/// Checks for a new version. Settings can defer the download.
 ///
 /// Called every 4 hours, by **Check for Updates…** and by **Retry** in the
 /// update banner. Does nothing while another check or download runs.
-pub async fn check(app: &AppHandle) {
+pub async fn check(app: &AppHandle, download: bool) {
     if !app_bundle::is_running() {
-        log::info!("Updates need the packaged app");
+        report(
+            app,
+            Status::Error {
+                message: "Open the installed Signage app to check for updates.".into(),
+            },
+        );
         return;
     }
     if !state(app, UpdateState::begin) {
         log::info!("An update check already runs");
         return;
     }
-    send(app, "update-checking", ());
-    if let Err(error) = check_and_download(app).await {
+    report(app, Status::Checking);
+    if download {
+        send(app, "update-checking", ());
+    }
+    if let Err(error) = check_release(app, download).await {
         log::error!("Update failed: {error}");
-        send(app, "update-error", error.to_string());
+        failed(app, error.to_string());
     }
     show_dock_progress(app, None);
     state(app, UpdateState::finish);
 }
 
-async fn check_and_download(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
+async fn check_release(app: &AppHandle, auto_download: bool) -> tauri_plugin_updater::Result<()> {
     let updater = app.updater_builder().timeout(CHECK_TIMEOUT).build()?;
     let found = updater.check().await.inspect_err(|error| {
         // The release and its manifest are gone. A network error says nothing.
@@ -180,18 +237,29 @@ async fn check_and_download(app: &AppHandle) -> tauri_plugin_updater::Result<()>
     let Some(mut update) = found else {
         log::info!("No update available");
         state(app, |state| state.keep_only(None));
+        report(app, Status::Current);
         send(app, "update-not-available", ());
         return Ok(());
     };
 
     let info = UpdateInfo::from(&update);
     log::info!("Update available: {}", info.version);
-    send(app, "update-available", info.clone());
 
     // The signature tells apart two archives of the same version.
     let release = format!("{} {}", update.version, update.signature);
     // The same release may be waiting since the last check.
     if !state(app, |state| state.keep_only(Some(&release))) {
+        if !auto_download {
+            report(
+                app,
+                Status::Available {
+                    version: info.version,
+                },
+            );
+            return Ok(());
+        }
+        report(app, Status::Downloading { percent: None });
+        send(app, "update-available", info.clone());
         update.timeout = Some(DOWNLOAD_TIMEOUT);
         let archive = download(app, &update).await?;
         log::info!("Update downloaded: {}", info.version);
@@ -199,6 +267,12 @@ async fn check_and_download(app: &AppHandle) -> tauri_plugin_updater::Result<()>
             state.set_ready(release, Download { update, archive });
         });
     }
+    report(
+        app,
+        Status::Ready {
+            version: info.version.clone(),
+        },
+    );
     send(app, "update-downloaded", info);
     Ok(())
 }
@@ -219,6 +293,12 @@ async fn download(app: &AppHandle, update: &Update) -> tauri_plugin_updater::Res
                 let progress =
                     UpdateProgress::new(transferred, total.unwrap_or(0), started.elapsed());
                 show_dock_progress(app, Some(progress.percent));
+                report(
+                    app,
+                    Status::Downloading {
+                        percent: (progress.total > 0).then_some(progress.percent),
+                    },
+                );
                 send(app, "update-progress", progress);
             },
             || {},
@@ -264,7 +344,7 @@ fn install_ready(app: &AppHandle) -> bool {
     if !app_bundle::is_unchanged() {
         let message = "Signage was moved or replaced. Quit it and open it again.";
         log::warn!("{message}");
-        send(app, "update-error", message);
+        failed(app, message.into());
         return false;
     }
     log::info!("Installing {}", download.update.version);
@@ -272,7 +352,7 @@ fn install_ready(app: &AppHandle) -> bool {
         Ok(()) => true,
         Err(error) => {
             log::error!("Failed to install the update: {error}");
-            send(app, "update-error", error.to_string());
+            failed(app, error.to_string());
             false
         }
     }

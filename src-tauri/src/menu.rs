@@ -115,7 +115,13 @@ pub fn rebuild(app: &AppHandle) {
 
 fn app_menu(app: &AppHandle, modes: &[ModeItem]) -> tauri::Result<Menu<Wry>> {
     let mut signage = SubmenuBuilder::new(app, "Signage")
-        .about(None)
+        .about(Some(tauri::menu::AboutMetadata {
+            name: Some("Signage".into()),
+            version: Some(app.package_info().version.to_string()),
+            icon: app.default_window_icon().cloned(),
+            credits: Some("Created by Ryota Murakami\nLaststance · laststance.io".into()),
+            ..Default::default()
+        }))
         .separator()
         .item(&toggle_item(app)?)
         .separator()
@@ -158,7 +164,7 @@ fn app_menu(app: &AppHandle, modes: &[ModeItem]) -> tauri::Result<Menu<Wry>> {
             None,
         )?)
         .separator()
-        .item(&item(app, Action::OpenWebsite, "About Signage", None)?)
+        .item(&item(app, Action::OpenWebsite, "Laststance.io", None)?)
         .build()?;
 
     window.set_as_windows_menu_for_nsapp()?;

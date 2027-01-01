@@ -290,7 +290,7 @@ pub fn run(app: &AppHandle, action: Action, window: Option<WebviewWindow>) {
         // or mode shows.
         Action::OpenSettings => {
             mental_reset::stop(app);
-            windows::open_settings(app);
+            windows::open_settings(app, windows::SettingsTarget::Default);
         }
         Action::DefaultMode => {
             mental_reset::stop(app);
@@ -301,7 +301,11 @@ pub fn run(app: &AppHandle, action: Action, window: Option<WebviewWindow>) {
             visual_mode::set(app, VisualMode::BlackMirror);
         }
         Action::MentalResetMode => mental_reset::start(app),
-        Action::CheckForUpdates => updater::check_in_background(app),
+        Action::CheckForUpdates => {
+            mental_reset::stop(app);
+            windows::open_settings(app, windows::SettingsTarget::Updates);
+            updater::check_in_background(app);
+        }
         Action::OpenWebsite => {
             if let Err(error) = app.opener().open_url("https://laststance.io", None::<&str>) {
                 log::error!("Failed to open the website: {error}");

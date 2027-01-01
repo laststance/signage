@@ -3,10 +3,11 @@
  * state that Rust does not have; no_claim=macOS and the Rust side, which mockIPC
  * stands in for.
  */
+import { emit } from '@tauri-apps/api/event'
 import { mockIPC } from '@tauri-apps/api/mocks'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import SettingsPage from './SettingsPage'
 
@@ -60,6 +61,35 @@ beforeEach(() => {
   // Failed commands are logged on purpose.
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  window.location.hash = ''
+})
+
+test.each(['new', 'open'])(
+  'a menu check shows its result in a %s Settings window',
+  async (windowState) => {
+    vi.stubGlobal('isTauri', true)
+    mockIPC(
+      (command, args) => {
+        if (command === 'get_settings') return SAVED_SETTINGS
+        if (command === 'describe_shortcut') return describe(args)
+        if (command === 'get_update_status') return { state: 'current' }
+        throw new Error(`Unexpected command: ${command}`)
+      },
+      { shouldMockEvents: true },
+    )
+    if (windowState === 'new') {
+      window.location.hash = '#updates'
+      render(<SettingsPage />)
+    } else {
+      await renderLoadedPage()
+      await act(async () => emit('show-updates'))
+    }
+    expect(await screen.findByText('Signage is up to date.')).toBeVisible()
+  },
+)
 
 test('Settings opens with the saved values', async () => {
   // Arrange

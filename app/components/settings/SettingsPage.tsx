@@ -24,6 +24,7 @@ import {
   setMentalResetAfterIdleMinutes,
   setShowInMenuBar,
   setStartAtLogin,
+  subscribe,
   type Settings,
 } from '@/app/lib/desktop'
 
@@ -40,12 +41,19 @@ const INITIAL_SETTINGS: Settings = {
 }
 
 export default function SettingsPage() {
-  const [section, setSection] = useState('General')
+  const [section, setSection] = useState(() =>
+    window.location.hash === '#updates' ? 'About Signage' : 'General',
+  )
   const [settings, setSettings] = useState(INITIAL_SETTINGS)
   const [originalSettings, setOriginalSettings] = useState(INITIAL_SETTINGS)
   const [isSaving, setIsSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [currentShortcut] = useShortcutLabel(originalSettings.toggleShortcut)
+
+  useEffect(
+    () => subscribe('show-updates', () => setSection('About Signage')),
+    [],
+  )
 
   // Load current settings on mount
   useEffect(() => {

@@ -60,9 +60,10 @@ test('opening during a background download restores progress and offers restart 
 })
 
 test('a failed check can be retried', async () => {
-  const { user } = await open({ state: 'error', message: 'Offline' })
+  const { user, calls } = await open({ state: 'error', message: 'Offline' })
   expect(screen.getByRole('status')).toHaveTextContent('Offline')
   await user.click(screen.getByText('Try Again'))
+  expect(calls).toEqual([['check_for_updates', { download: false }]])
   await report({ state: 'current' })
   expect(screen.getByRole('status')).toHaveTextContent('up to date')
 })

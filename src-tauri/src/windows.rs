@@ -11,7 +11,7 @@ use std::{
 use objc2::rc::Retained;
 use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
 use tauri::{
-    window::Color, ActivationPolicy, AppHandle, LogicalPosition, Manager, TitleBarStyle,
+    window::Color, ActivationPolicy, AppHandle, Emitter, LogicalPosition, Manager, TitleBarStyle,
     WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
 };
 
@@ -111,35 +111,45 @@ pub fn create_main(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Opens Settings, or brings the open Settings window to the front.
-///
-/// Called by **Settings…** in both native menus.
-pub fn open_settings(app: &AppHandle) {
+pub enum SettingsTarget {
+    Default,
+    Updates,
+}
+
+/// **Check for Updates…** shows the result even when the main window is hidden.
+pub fn open_settings(app: &AppHandle, target: SettingsTarget) {
     // One Settings window is enough.
     if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+        if matches!(target, SettingsTarget::Updates) {
+            log_if_failed(
+                "show updates",
+                app.emit_to(SETTINGS_WINDOW, "show-updates", ()),
+            );
+        }
         bring_to_front(&window);
         return;
     }
-    let window = WebviewWindowBuilder::new(
-        app,
-        SETTINGS_WINDOW,
-        WebviewUrl::App("settings.html".into()),
-    )
-    .title("Signage Settings")
-    .theme(Some(tauri::Theme::Dark))
-    .background_color(Color(24, 24, 24, 255))
-    .inner_size(520.0, 660.0)
-    .min_inner_size(400.0, 500.0)
-    .minimizable(false)
-    .maximizable(false)
-    .visible(false)
-    .on_page_load(|window, payload| {
-        if payload.event() == tauri::webview::PageLoadEvent::Finished {
-            bring_to_front(&window);
-        }
-    })
-    .build()
-    .and_then(|window| block_full_screen(&window).map(drop));
+    // A new page cannot receive events until its listeners are registered.
+    let page = match target {
+        SettingsTarget::Default => "settings.html",
+        SettingsTarget::Updates => "settings.html#updates",
+    };
+    let window = WebviewWindowBuilder::new(app, SETTINGS_WINDOW, WebviewUrl::App(page.into()))
+        .title("Signage Settings")
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(Color(24, 24, 24, 255))
+        .inner_size(520.0, 660.0)
+        .min_inner_size(400.0, 500.0)
+        .minimizable(false)
+        .maximizable(false)
+        .visible(false)
+        .on_page_load(|window, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                bring_to_front(&window);
+            }
+        })
+        .build()
+        .and_then(|window| block_full_screen(&window).map(drop));
     log_if_failed("open Settings", window);
 }
 

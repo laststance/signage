@@ -215,9 +215,8 @@ pub async fn check(app: &AppHandle, download: bool) {
         return;
     }
     report(app, Status::Checking);
-    if download {
-        send(app, "update-checking", ());
-    }
+    // A preview in Settings must also clear a previous error in the banner.
+    send(app, "update-checking", ());
     if let Err(error) = check_release(app, download).await {
         log::error!("Update failed: {error}");
         failed(app, error.to_string());

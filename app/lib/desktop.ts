@@ -55,6 +55,7 @@ export type UpdateStatus =
 /** Events that Rust sends, with their payloads. */
 interface DesktopEvents {
   'visual-mode-changed': VisualMode
+  'show-updates': null
   'update-status': UpdateStatus
   'update-checking': null
   'update-available': UpdateInfo

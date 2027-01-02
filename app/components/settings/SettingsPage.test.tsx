@@ -87,7 +87,7 @@ test.each(['new', 'open'])(
       await renderLoadedPage()
       await act(async () => emit('show-updates'))
     }
-    expect(await screen.findByText('Signage is up to date.')).toBeVisible()
+    expect(await screen.findByText('Up to date')).toBeVisible()
   },
 )
 

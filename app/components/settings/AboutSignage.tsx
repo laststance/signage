@@ -1,8 +1,7 @@
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, CircleCheck, RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { Button } from '@/app/components/ui/button'
-import { Card } from '@/app/components/ui/card'
 import {
   checkForUpdates,
   getUpdateStatus,
@@ -11,28 +10,51 @@ import {
   subscribe,
   type UpdateStatus,
 } from '@/app/lib/desktop'
+import { cn } from '@/app/lib/utils'
 
 import { version } from '../../../package.json'
 import icon from '../../../src-tauri/icons/icon.png'
 
-function describe(status: UpdateStatus): string {
+function UpdateSummary({ status }: { status: UpdateStatus }) {
   switch (status.state) {
     case 'idle':
-      return 'Signage automatically checks for and downloads updates.'
+      return null
     case 'checking':
-      return 'Checking for updates…'
+      return (
+        <>
+          <RotateCw
+            aria-hidden="true"
+            className="size-3.5 motion-safe:animate-spin"
+          />
+          Checking…
+        </>
+      )
     case 'current':
-      return 'Signage is up to date.'
+      return (
+        <>
+          <CircleCheck aria-hidden="true" className="size-3.5" />
+          Up to date
+        </>
+      )
     case 'available':
-      return `Signage ${status.version} is available.`
+      return `${status.version} available`
     case 'downloading':
-      return status.percent === null
-        ? 'Downloading update…'
-        : `Downloading update… ${Math.round(status.percent)}%`
+      return (
+        <>
+          Downloading
+          <progress
+            aria-label="Download progress"
+            className="h-1 w-24 min-w-8 appearance-none overflow-hidden rounded-full accent-white motion-safe:indeterminate:animate-pulse [&::-webkit-progress-bar]:bg-zinc-700 [&::-webkit-progress-value]:bg-white"
+            max={100}
+            value={status.percent ?? undefined}
+          />
+          {status.percent !== null && `${Math.round(status.percent)}%`}
+        </>
+      )
     case 'ready':
-      return `Signage ${status.version} is ready to install.`
+      return `${status.version} ready`
     case 'error':
-      return status.message
+      return <span className="text-red-300">{status.message}</span>
   }
 }
 
@@ -78,13 +100,60 @@ export default function AboutSignage() {
     }
   }
 
-  const busy =
-    installing || status.state === 'checking' || status.state === 'downloading'
+  const canCheck = status.state === 'idle' || status.state === 'current'
+  const action =
+    status.state === 'available'
+      ? 'Download Update'
+      : status.state === 'ready'
+        ? 'Restart to Install'
+        : status.state === 'error'
+          ? 'Try Again'
+          : null
   return (
     <main className="text-center">
       <img src={icon} alt="" className="mx-auto mt-1 size-24 rounded-[22%]" />
       <h1 className="mt-2 text-2xl font-semibold tracking-tight">Signage</h1>
-      <p className="mt-1 text-sm text-muted-foreground">Version {version}</p>
+      <div className="mt-1 flex min-h-6 flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
+        <span className="shrink-0 text-sm text-muted-foreground">
+          Version {version}
+        </span>
+        <span
+          role="status"
+          className={cn(
+            'flex min-w-0 items-center justify-center gap-1.5 text-[13px] leading-5 text-zinc-400 [overflow-wrap:anywhere] empty:hidden',
+            status.state !== 'error' &&
+              'before:mr-1 before:h-3 before:w-px before:shrink-0 before:bg-zinc-700',
+          )}
+        >
+          {installing ? 'Installing…' : <UpdateSummary status={status} />}
+        </span>
+        {canCheck && (
+          <Button
+            size="icon"
+            variant="secondary"
+            className="size-6 rounded-full bg-zinc-800 text-zinc-300 ring-1 ring-inset ring-white/5 hover:bg-zinc-700"
+            aria-label="Check for Updates"
+            title="Check for Updates"
+            onClick={update}
+          >
+            <RotateCw aria-hidden="true" className="size-3.5" />
+          </Button>
+        )}
+      </div>
+      {!installing && action && (
+        <Button
+          onClick={update}
+          size="sm"
+          variant={status.state === 'error' ? 'secondary' : 'default'}
+          className={cn(
+            'mt-1.5 h-7 px-3 text-[13px]',
+            status.state !== 'error' &&
+              'bg-white text-zinc-950 hover:bg-zinc-100',
+          )}
+        >
+          {action}
+        </Button>
+      )}
       <p className="mt-5 text-sm">Created by Ryota Murakami</p>
       <button
         onClick={async () => runAction('open-website').catch(console.error)}
@@ -92,37 +161,6 @@ export default function AboutSignage() {
       >
         Laststance.io <ArrowUpRight aria-hidden="true" className="size-3.5" />
       </button>
-      <Card className="mt-5 items-center gap-3 px-5 py-4">
-        <h2 className="font-semibold">Software Update</h2>
-        <p
-          role="status"
-          className="max-w-full break-words text-sm text-muted-foreground"
-        >
-          {installing ? 'Installing update…' : describe(status)}
-        </p>
-        {status.state === 'downloading' ? (
-          <progress
-            aria-label="Download progress"
-            className="w-56 accent-white"
-            max={100}
-            value={status.percent ?? undefined}
-          />
-        ) : (
-          <Button
-            onClick={update}
-            disabled={busy}
-            className="bg-white text-zinc-950 hover:bg-zinc-100"
-          >
-            {status.state === 'ready'
-              ? 'Restart to Install'
-              : status.state === 'available'
-                ? 'Download Update'
-                : status.state === 'error'
-                  ? 'Try Again'
-                  : 'Check for Updates'}
-          </Button>
-        )}
-      </Card>
     </main>
   )
 }
